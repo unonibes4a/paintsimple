@@ -1,0 +1,3857 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CAD 3D Ribbon + Replicad + Three.js</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #1a1d24;
+      color: #e6e9ef;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+    .ribbon-wrapper {
+      background: #222630;
+      border-bottom: 1px solid #323846;
+      user-select: none;
+      position: relative;
+      z-index: 30;
+    }
+    .ribbon-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 12px 0;
+      background: #1d2028;
+      border-bottom: 1px solid #2e3442;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 13px;
+      color: #5ca8ff;
+      margin-right: 12px;
+      padding-bottom: 6px;
+    }
+    .tab-btn {
+      background: transparent;
+      color: #aeb7c7;
+      border: 1px solid transparent;
+      border-bottom: none;
+      border-radius: 6px 6px 0 0;
+      padding: 6px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn:hover { color: #fff; background: #272c38; }
+    .tab-btn.active {
+      background: #222630;
+      color: #fff;
+      border-color: #323846;
+    }
+    .tab-btn.sketch-accent.active {
+      border-top: 2px solid #2ecc71;
+      color: #6ef0a3;
+    }
+    .top-right-controls {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 5px;
+    }
+    .ribbon-bar {
+      display: flex;
+      align-items: stretch;
+      padding: 6px 12px;
+      gap: 6px;
+      overflow-x: auto;
+    }
+    .ribbon-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding-right: 10px;
+      border-right: 1px solid #323846;
+      position: relative;
+    }
+    .ribbon-group:last-child { border-right: none; }
+    .ribbon-buttons {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .ribbon-group-title {
+      font-size: 10px;
+      color: #8c96a8;
+      margin-top: 4px;
+      cursor: pointer;
+      padding: 1px 6px;
+      border-radius: 3px;
+    }
+    .ribbon-group-title:hover {
+      background: #2e3442;
+      color: #fff;
+    }
+    .rbtn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 56px;
+      height: 54px;
+      padding: 4px 7px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      color: #dce1ea;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .rbtn:hover {
+      background: #2d3342;
+      border-color: #3e4659;
+    }
+    .rbtn.active {
+      background: #26487a;
+      border-color: #4f8ef7;
+      color: #fff;
+    }
+    .rbtn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .rbtn svg {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+    .dropdown-menu {
+      position: fixed;
+      background: #262b36;
+      border: 1px solid #3c4354;
+      border-radius: 6px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+      padding: 4px;
+      min-width: 175px;
+      max-height: 440px;
+      overflow-y: auto;
+      z-index: 100;
+      display: none;
+    }
+    .dropdown-menu.open { display: block; }
+    .drop-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: transparent;
+      border: none;
+      border-radius: 4px;
+      color: #e4e8f0;
+      padding: 6px 10px;
+      font-size: 12px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .drop-item:hover {
+      background: #334057;
+      color: #fff;
+    }
+    .drop-item span.shortcut {
+      color: #8c96a8;
+      font-size: 11px;
+    }
+    .drop-sep {
+      height: 1px;
+      background: #353b4a;
+      margin: 4px 6px;
+    }
+    select, input[type="number"] {
+      background: #15181e;
+      color: #e6e9ef;
+      border: 1px solid #3b4252;
+      border-radius: 4px;
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+    .inline-label {
+      font-size: 11px;
+      color: #aeb7c7;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .inline-label input[type="number"] { width: 48px; }
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+    .sidebar {
+      width: 285px;
+      background: #1c2028;
+      border-right: 1px solid #2e3442;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+    .sidebar.right {
+      width: 255px;
+      border-right: none;
+      border-left: 1px solid #2e3442;
+    }
+    .card {
+      background: #232833;
+      border: 1px solid #313746;
+      border-radius: 6px;
+      padding: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .card h3 {
+      margin: 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #5ca8ff;
+      border-bottom: 1px solid #313746;
+      padding-bottom: 4px;
+    }
+    .grid3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 5px;
+    }
+    .grid2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+    .num-field {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11px;
+      color: #9ba4b5;
+    }
+    .num-field input, .num-field select { width: 100%; }
+    .btn-sm {
+      background: #2c3240;
+      color: #e6e9ef;
+      border: 1px solid #3e4557;
+      border-radius: 4px;
+      padding: 5px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-sm:hover { background: #373f50; }
+    .btn-sm.active { background: #2962ff; border-color: #5c8aff; }
+    .btn-sm.primary { background: #1d7a4c; border-color: #2ea36a; }
+    .btn-sm.warn { background: #8f3d2e; border-color: #b5523f; }
+    .slider-field {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11px;
+    }
+    .slider-row {
+      display: flex;
+      justify-content: space-between;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #5ca8ff;
+    }
+    .point-box {
+      background: #2b303d;
+      border-radius: 5px;
+      padding: 6px;
+    }
+    .point-box h4 {
+      margin: 0 0 4px;
+      font-size: 11px;
+      color: #81d4fa;
+    }
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .list-item {
+      padding: 6px 8px;
+      background: #282d39;
+      border: 1px solid #353b4b;
+      border-radius: 4px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .list-item:hover { border-color: #545f77; }
+    .list-item.selected {
+      background: #3b2d18;
+      border-color: #d9822b;
+    }
+    .list-item.active-item {
+      background: #4d3516;
+      border-color: #ffa73b;
+    }
+    .list-item small {
+      display: block;
+      margin-top: 2px;
+      font-size: 10px;
+      color: #9aa4b5;
+    }
+    .viewport {
+      flex: 1;
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+    }
+    .select-box {
+      position: fixed;
+      border: 1px dashed #6ab0ff;
+      background: rgba(106, 176, 255, 0.16);
+      pointer-events: none;
+      display: none;
+      z-index: 25;
+    }
+    .status {
+      padding: 6px 12px;
+      background: #1d2028;
+      border-top: 1px solid #2e3442;
+      font-size: 12px;
+      color: #b8c2d4;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .hidden { display: none !important; }
+  </style>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+      "replicad": "https://cdn.jsdelivr.net/npm/replicad@0.19.1/+esm"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="ribbon-wrapper">
+    <div class="ribbon-tabs">
+      <span class="brand">CAD 3D</span>
+      <button id="tabModel" class="tab-btn active">Model</button>
+      <button id="tabSurface" class="tab-btn">Surface</button>
+      <button id="tabSketch" class="tab-btn sketch-accent">Sketch</button>
+
+      <div class="top-right-controls">
+        <select id="blenderMode">
+          <option value="object">Modo Objeto</option>
+          <option value="edit">Modo Edición</option>
+          <option value="curve">Modo Curva</option>
+        </select>
+
+        <div id="editSubModes" class="hidden" style="display:flex;gap:4px;">
+          <button id="btnModeVertex" class="btn-sm">Vértices (1)</button>
+          <button id="btnModeEdge" class="btn-sm">Aristas (2)</button>
+          <button id="btnModeFace" class="btn-sm active">Caras (3)</button>
+        </div>
+
+        <label class="inline-label">
+          Plano:
+          <select id="planeMode">
+            <option value="base">Base (Y=0)</option>
+            <option value="face">Cara seleccionada</option>
+            <option value="offset">Plano Offset activo</option>
+          </select>
+        </label>
+
+        <label class="inline-label">
+          Snap:
+          <input id="snapInput" type="number" value="5" min="0" step="1" />
+        </label>
+
+        <button id="btnUndo" class="btn-sm" disabled>Deshacer</button>
+        <button id="btnDelete" class="btn-sm warn">Eliminar</button>
+        <button id="btnFit" class="btn-sm">Encuadrar</button>
+      </div>
+    </div>
+
+    <div id="ribbonModel" class="ribbon-bar">
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnNewSketch" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" stroke-dasharray="2 2"/><polygon points="7,16 10,8 17,11 14,17" fill="#22c55e" fill-opacity="0.35"/></svg>
+            <span>New Sketch</span>
+          </button>
+        </div>
+        <div class="ribbon-group-title">Sketch</div>
+      </div>
+
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnExtrude" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M5 15l7-4 7 4-7 4-7-4z" fill="#3b82f6" fill-opacity="0.3"/><path d="M5 9l7-4 7 4-7 4-7-4z" fill="#93c5fd" fill-opacity="0.4"/><path d="M5 9v6M19 9v6M12 13v6"/></svg>
+            <span>Extrude</span>
+          </button>
+          <button id="btnRevolve" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 3v18" stroke="#94a3b8" stroke-dasharray="2 2"/><path d="M7 8c-3 1.5-3 6.5 0 8h10c3-1.5 3-6.5 0-8H7z" fill="#3b82f6" fill-opacity="0.35"/></svg>
+            <span>Revolve</span>
+          </button>
+          <button id="btnHole" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M4 11l8-4 8 4-8 4-8-4z" fill="#3b82f6" fill-opacity="0.3"/><ellipse cx="12" cy="11" rx="3.2" ry="1.8" fill="#1a1d24"/><path d="M4 11v5l8 4 8-4v-5"/></svg>
+            <span>Hole</span>
+          </button>
+          <button id="btnLoft" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><ellipse cx="12" cy="6" rx="4" ry="2" fill="#93c5fd" fill-opacity="0.4"/><ellipse cx="12" cy="18" rx="7" ry="3" fill="#3b82f6" fill-opacity="0.3"/><path d="M8 6L5 18M16 6l3 12"/></svg>
+            <span>Loft</span>
+          </button>
+        </div>
+        <div id="btnMenuCreate" class="ribbon-group-title">Create ▾</div>
+      </div>
+
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnFillet" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M5 18V9c0-3 2-5 5-5h9v14H5z" fill="#3b82f6" fill-opacity="0.3"/><path d="M5 10c0-3 2-6 6-6" stroke="#93c5fd" stroke-width="2.5"/></svg>
+            <span>Fillet</span>
+          </button>
+          <button id="btnChamfer" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M5 18V10l5-6h9v14H5z" fill="#3b82f6" fill-opacity="0.3"/><path d="M5 10l5-6" stroke="#93c5fd" stroke-width="2.5"/></svg>
+            <span>Chamfer</span>
+          </button>
+          <button id="btnShell" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M4 9l8-4 8 4v9l-8 4-8-4V9z" fill="#3b82f6" fill-opacity="0.25"/><path d="M7.5 9.2L12 7l4.5 2.2-4.5 2.3-4.5-2.3z" fill="#1a1d24"/></svg>
+            <span>Shell</span>
+          </button>
+          <button id="btnPressPull" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M5 14l7-3 7 3-7 3-7-3z" fill="#3b82f6" fill-opacity="0.35"/><path d="M12 12V4m0 0l-2.5 2.5M12 4l2.5 2.5" stroke="#38bdf8" stroke-width="2"/></svg>
+            <span>Press Pull</span>
+          </button>
+        </div>
+        <div id="btnMenuModify" class="ribbon-group-title">Modify ▾</div>
+      </div>
+
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnMoveCopy" class="rbtn active">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.8"><path d="M12 3v18M3 12h18M12 3l-2 2M12 3l2 2M12 21l-2-2M12 21l2-2M3 12l2-2M3 12l2 2M21 12l-2-2M21 12l-2 2"/></svg>
+            <span>Move/Copy</span>
+          </button>
+          <button id="btnMirror" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 3v18" stroke="#94a3b8" stroke-dasharray="2 2"/><polygon points="4,17 9,7 9,17" fill="#3b82f6" fill-opacity="0.45"/><polygon points="20,17 15,7 15,17" fill="#93c5fd" fill-opacity="0.45"/></svg>
+            <span>Mirror</span>
+          </button>
+          <button id="btnPattern" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="#60a5fa"><rect x="4" y="4" width="4" height="4"/><rect x="10" y="4" width="4" height="4"/><rect x="16" y="4" width="4" height="4"/><rect x="4" y="10" width="4" height="4"/><rect x="10" y="10" width="4" height="4"/><rect x="16" y="10" width="4" height="4"/><rect x="4" y="16" width="4" height="4"/><rect x="10" y="16" width="4" height="4"/><rect x="16" y="16" width="4" height="4"/></svg>
+            <span>Pattern</span>
+          </button>
+        </div>
+        <div class="ribbon-group-title">Arrange</div>
+      </div>
+
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnOffsetPlane" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.6"><path d="M4 15l8-4 8 4-8 4-8-4z" fill="#3b82f6" fill-opacity="0.25"/><path d="M4 9l8-4 8 4-8 4-8-4z" fill="#38bdf8" fill-opacity="0.45"/></svg>
+            <span>Offset Plane</span>
+          </button>
+          <button id="btnBoxSelect" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="1.8"><rect x="4" y="5" width="16" height="14" stroke-dasharray="3 2"/></svg>
+            <span>Box Sel (B)</span>
+          </button>
+          <button id="btnDemo" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="1.8"><polygon points="12,3 20,7 20,17 12,21 4,17 4,7" fill="#10b981" fill-opacity="0.25"/></svg>
+            <span>Demo</span>
+          </button>
+        </div>
+        <div class="ribbon-group-title">Construct</div>
+      </div>
+    </div>
+
+    <div id="ribbonSurface" class="ribbon-bar hidden">
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnSurfSketch" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" stroke-dasharray="2 2"/></svg>
+            <span>New Sketch</span>
+          </button>
+          <button id="btnSurfExtrude" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.7"><path d="M5 14l7-4 7 4-7 4-7-4z" fill="#f59e0b" fill-opacity="0.35"/><path d="M5 9l7-4 7 4-7 4-7-4z" fill="#fbbf24" fill-opacity="0.35"/></svg>
+            <span>Extrude</span>
+          </button>
+          <button id="btnSurfLoft" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.7"><path d="M8 5h8l3 14H5L8 5z" fill="#f59e0b" fill-opacity="0.35"/></svg>
+            <span>Surface Loft</span>
+          </button>
+        </div>
+        <div class="ribbon-group-title">Create Surface</div>
+      </div>
+
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnSurfThicken" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.7"><path d="M5 10l7-4 7 4-7 4-7-4z" fill="#f59e0b" fill-opacity="0.4"/><path d="M5 14l7 4 7-4"/><path d="M12 3v4M12 21v-4" stroke="#e2e8f0"/></svg>
+            <span>Thicken</span>
+          </button>
+          <button id="btnExportStl" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+            <span>Export STL</span>
+          </button>
+          <button id="btnExportStep" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+            <span>Export STEP</span>
+          </button>
+          <button id="btnExportStl" class="rbtn">
+  <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+  <span>STL</span>
+</button>
+<button id="btnExportObj" class="rbtn">
+  <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+  <span>OBJ</span>
+</button>
+<button id="btnExportGlb" class="rbtn">
+  <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+  <span>GLB</span>
+</button>
+<button id="btnExportFbx" class="rbtn">
+  <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+  <span>FBX</span>
+</button>
+<button id="btnExportStep" class="rbtn">
+  <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.7"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+  <span>STEP</span>
+</button>
+<button id="btnImport" class="rbtn">
+  <svg viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="1.7"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 19h16"/></svg>
+  <span>Importar</span>
+</button>
+        </div>
+        <div class="ribbon-group-title">Convert &amp; Export</div>
+      </div>
+    </div>
+
+    <div id="ribbonSketch" class="ribbon-bar hidden">
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button id="btnToolSelect" class="rbtn active">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.8"><polygon points="6,4 6,18 10,14 14,20 16,19 12,13 18,13"/></svg>
+            <span>Cursor</span>
+          </button>
+          <button id="btnToolRect" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.8"><rect x="4" y="6" width="16" height="12" fill="#22c55e" fill-opacity="0.2"/></svg>
+            <span>Rectángulo</span>
+          </button>
+          <button id="btnToolCircle" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.8"><circle cx="12" cy="12" r="7" fill="#22c55e" fill-opacity="0.2"/></svg>
+            <span>Círculo</span>
+          </button>
+          <button id="btnFinishSketch" class="rbtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.2"><polyline points="5,13 10,18 19,7"/></svg>
+            <span>Finish Sketch</span>
+          </button>
+        </div>
+        <div class="ribbon-group-title">2D Draw</div>
+      </div>
+    </div>
+  </header>
+
+  <div id="menuCreate" class="dropdown-menu">
+    <button class="drop-item" data-cmd="extrude"><span>Extrude</span><span class="shortcut">E</span></button>
+    <button class="drop-item" data-cmd="revolve"><span>Revolve</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="hole"><span>Hole</span><span class="shortcut">H</span></button>
+    <button class="drop-item" data-cmd="sweep"><span>Sweep (Curva)</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="loft"><span>Loft</span><span class="shortcut"></span></button>
+    <div class="drop-sep"></div>
+    <button class="drop-item" data-cmd="prim:box"><span>Box</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="prim:cylinder"><span>Cylinder</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="prim:sphere"><span>Sphere</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="prim:torus"><span>Torus</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="prim:cone"><span>Cone</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="prim:pipe"><span>Pipe</span><span class="shortcut"></span></button>
+  </div>
+
+  <div id="menuModify" class="dropdown-menu">
+    <button class="drop-item" data-cmd="fillet"><span>Fillet</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="chamfer"><span>Chamfer</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="shell"><span>Shell</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="presspull"><span>Press Pull</span><span class="shortcut"></span></button>
+    <div class="drop-sep"></div>
+    <button class="drop-item" data-cmd="bool:fuse"><span>Union (Fuse)</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="bool:cut"><span>Cut (Subtract)</span><span class="shortcut"></span></button>
+    <button class="drop-item" data-cmd="bool:intersect"><span>Intersect</span><span class="shortcut"></span></button>
+  </div>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <div class="card">
+        <h3>Transformar (Blender G / R / S)</h3>
+        <div class="grid3">
+          <button id="btnGizmoTranslate" class="btn-sm active">Mover (G)</button>
+          <button id="btnGizmoRotate" class="btn-sm">Rotar (R)</button>
+          <button id="btnGizmoScale" class="btn-sm">Escalar (S)</button>
+        </div>
+        <div class="grid3">
+          <div class="num-field"><span>Pos X</span><input id="posX" type="number" step="1" value="0" /></div>
+          <div class="num-field"><span>Pos Y</span><input id="posY" type="number" step="1" value="0" /></div>
+          <div class="num-field"><span>Pos Z</span><input id="posZ" type="number" step="1" value="0" /></div>
+        </div>
+        <div class="grid3">
+          <div class="num-field"><span>Rot X°</span><input id="rotX" type="number" step="5" value="0" /></div>
+          <div class="num-field"><span>Rot Y°</span><input id="rotY" type="number" step="5" value="0" /></div>
+          <div class="num-field"><span>Rot Z°</span><input id="rotZ" type="number" step="5" value="0" /></div>
+        </div>
+        <div class="grid3">
+          <div class="num-field"><span>Esc X</span><input id="scaleX" type="number" step="0.1" value="1" /></div>
+          <div class="num-field"><span>Esc Y</span><input id="scaleY" type="number" step="0.1" value="1" /></div>
+          <div class="num-field"><span>Esc Z</span><input id="scaleZ" type="number" step="0.1" value="1" /></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Parámetros de Operación</h3>
+        <div class="grid2">
+          <div class="num-field"><span>Extrusión (+/- mm)</span><input id="extrudeDepth" type="number" value="22" step="1" /></div>
+          <div class="num-field">
+            <span>Operación</span>
+            <select id="extrudeOp">
+              <option value="auto">Auto (+Nuevo / -Cut)</option>
+              <option value="new">New Body</option>
+              <option value="join">Join (Fuse)</option>
+              <option value="cut">Cut (Perforar)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid3">
+          <div class="num-field"><span>Chaflán</span><input id="chamferSize" type="number" value="3" step="0.5" min="0.2" /></div>
+          <div class="num-field"><span>Fillet</span><input id="filletSize" type="number" value="2" step="0.5" min="0.2" /></div>
+          <div class="num-field"><span>Shell / Thick</span><input id="shellThickness" type="number" value="2" step="0.5" min="0.2" /></div>
+        </div>
+        <div class="grid3">
+          <div class="num-field"><span>Prim. W/R</span><input id="primW" type="number" value="30" step="2" min="1" /></div>
+          <div class="num-field"><span>Prim. D/H</span><input id="primH" type="number" value="25" step="2" min="1" /></div>
+          <div class="num-field"><span>Offset Y</span><input id="offsetPlaneY" type="number" value="30" step="5" /></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Curva NURBS (Bézier / Polinómica)</h3>
+        <div class="grid2">
+          <button id="btnCurveBezier" class="btn-sm active">Bézier</button>
+          <button id="btnCurvePoly" class="btn-sm">Polinómica</button>
+        </div>
+        <div class="grid2">
+          <div class="num-field"><span>Puntos</span><input id="curveCount" type="number" min="2" max="10" step="1" value="4" /></div>
+          <div class="num-field"><span>Grado</span><input id="curveDegree" type="number" value="3" disabled /></div>
+        </div>
+        <div id="curvePointsHost" class="list"></div>
+        <div class="slider-field">
+          <div class="slider-row"><span>Tiempo (t)</span><strong id="curveTVal">0.00</strong></div>
+          <input id="curveT" type="range" min="0" max="1" step="0.005" value="0" />
+        </div>
+        <div class="slider-field">
+          <div class="slider-row"><span>Pasar por puntos (k)</span><strong id="curveKVal">0.50</strong></div>
+          <input id="curveK" type="range" min="0" max="1" step="0.01" value="0.5" />
+        </div>
+        <div class="grid2">
+          <label class="inline-label"><input id="curveAutoplay" type="checkbox" /> Auto</label>
+          <label class="inline-label">Vel: <input id="curveSpeed" type="number" value="0.4" step="0.1" min="0.05" /></label>
+        </div>
+        <div class="grid2">
+          <button id="btnCurveToSketch" class="btn-sm">Curva → Boceto</button>
+          <button id="btnCurveLoft" class="btn-sm primary">Sweep/Loft Curva</button>
+        </div>
+      </div>
+      <div class="card">
+  <h3>Malla · Exportar · Importar</h3>
+  <div class="grid2">
+    <div class="num-field"><span>Tolerancia (mm)</span><input id="expTol" type="number" value="0.05" step="0.01" min="0.001" /></div>
+    <div class="num-field"><span>Ángulo (rad)</span><input id="expAng" type="number" value="0.3" step="0.05" min="0.02" /></div>
+  </div>
+  <div class="grid2">
+    <div class="num-field"><span>Escala export</span><input id="expScale" type="number" value="1" step="0.001" min="0.000001" /></div>
+    <div class="num-field">
+      <span>Eje arriba</span>
+      <select id="expAxis">
+        <option value="y">Y arriba</option>
+        <option value="z">Z arriba</option>
+      </select>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="num-field">
+      <span>Alcance</span>
+      <select id="expScope">
+        <option value="all">Todos</option>
+        <option value="sel">Seleccionados</option>
+      </select>
+    </div>
+    <label class="inline-label"><input id="expWeld" type="checkbox" checked /> Soldar vértices</label>
+  </div>
+  <div class="grid3">
+    <div class="num-field"><span>Escala import</span><input id="impScale" type="number" value="1" step="0.001" min="0.000001" /></div>
+    <div class="num-field">
+      <span>Eje import</span>
+      <select id="impAxis">
+        <option value="y">Y arriba</option>
+        <option value="z">Z arriba</option>
+      </select>
+    </div>
+    <div class="num-field"><span>Fusión coplanar (°)</span><input id="impAngle" type="number" value="0.5" step="0.1" min="0" /></div>
+  </div>
+  <input id="fileImport" type="file" accept=".obj,.glb,.gltf,.stl" class="hidden" />
+</div>
+    </aside>
+
+    <section id="viewport" class="viewport"></section>
+
+    <aside class="sidebar right">
+      <div class="card">
+        <h3>Planos Offset (<span id="planeCount">0</span>)</h3>
+        <div id="planeList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <h3>Bocetos (<span id="sketchCount">0</span>)</h3>
+        <div id="sketchList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <h3>Cuerpos CAD (<span id="bodyCount">0</span>)</h3>
+        <div id="bodyList" class="list"></div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="selectBox" class="select-box"></div>
+
+  <footer class="status">
+    <span id="statusText">Cargando OpenCascade / Replicad desde CDN...</span>
+    <span id="selText"></span>
+    <span id="coordsText">X: 0.0  Z: 0.0</span>
+  </footer>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { TransformControls } from 'three/addons/controls/TransformControls.js';
+    import { DragControls } from 'three/addons/controls/DragControls.js';
+    import * as replicad from 'replicad';
+
+    import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
+    class CurveMath {
+      static binomial(n, k) {
+        if (k < 0 || k > n) return 0;
+        let r = 1;
+        for (let i = 0; i < k; i++) r = r * (n - i) / (i + 1);
+        return r;
+      }
+
+      static bernstein(n, j, t) {
+        return CurveMath.binomial(n, j) * Math.pow(t, j) * Math.pow(1 - t, n - j);
+      }
+
+      static gaussianSolve(A, b) {
+        const n = A.length;
+        const M = A.map((row, i) => [...row, b[i]]);
+        for (let i = 0; i < n; i++) {
+          let maxRow = i;
+          for (let k = i + 1; k < n; k++) {
+            if (Math.abs(M[k][i]) > Math.abs(M[maxRow][i])) maxRow = k;
+          }
+          [M[i], M[maxRow]] = [M[maxRow], M[i]];
+          if (Math.abs(M[i][i]) < 1e-12) continue;
+          for (let k = i + 1; k < n; k++) {
+            const f = M[k][i] / M[i][i];
+            for (let j = i; j <= n; j++) M[k][j] -= f * M[i][j];
+          }
+        }
+        const x = new Array(n).fill(0);
+        for (let i = n - 1; i >= 0; i--) {
+          if (Math.abs(M[i][i]) < 1e-12) continue;
+          x[i] = M[i][n] / M[i][i];
+          for (let k = i - 1; k >= 0; k--) M[k][n] -= M[k][i] * x[i];
+        }
+        return x;
+      }
+
+      static resolverControlInterpolante(puntos) {
+        const N = puntos.length;
+        if (N < 2) return puntos.map((p) => p.clone());
+        const n = N - 1;
+        const A = [];
+        for (let i = 0; i < N; i++) {
+          const ti = i / (N - 1);
+          const row = [];
+          for (let j = 0; j < N; j++) row.push(CurveMath.bernstein(n, j, ti));
+          A.push(row);
+        }
+        const Cx = CurveMath.gaussianSolve(A, puntos.map((p) => p.x));
+        const Cy = CurveMath.gaussianSolve(A, puntos.map((p) => p.y));
+        const Cz = CurveMath.gaussianSolve(A, puntos.map((p) => p.z));
+        return Cx.map((_, i) => new THREE.Vector3(Cx[i], Cy[i], Cz[i]));
+      }
+
+      static resolverPolinomica(puntos) {
+        const N = puntos.length;
+        if (N < 2) return [puntos[0] ? puntos[0].clone() : new THREE.Vector3()];
+        const n = N - 1;
+        const A = [];
+        for (let i = 0; i < N; i++) {
+          const ti = i / (N - 1);
+          const row = [];
+          for (let j = 0; j <= n; j++) row.push(Math.pow(ti, j));
+          A.push(row);
+        }
+        const Cx = CurveMath.gaussianSolve(A, puntos.map((p) => p.x));
+        const Cy = CurveMath.gaussianSolve(A, puntos.map((p) => p.y));
+        const Cz = CurveMath.gaussianSolve(A, puntos.map((p) => p.z));
+        return Cx.map((_, i) => new THREE.Vector3(Cx[i], Cy[i], Cz[i]));
+      }
+
+      static evaluarDeCasteljau(pts, t) {
+        let temp = pts.map((p) => p.clone());
+        while (temp.length > 1) {
+          const next = [];
+          for (let i = 0; i < temp.length - 1; i++) {
+            next.push(temp[i].clone().lerp(temp[i + 1], t));
+          }
+          temp = next;
+        }
+        return temp[0];
+      }
+    }
+
+    class Curva {
+      constructor(puntos = []) {
+        this.puntos = puntos;
+        this.k = 0.5;
+        this.modo = 'BEZIER';
+        this._keyBez = null;
+        this._ctrlInterp = null;
+        this._keyPoly = null;
+        this._coefPoly = null;
+      }
+
+      getGrado() {
+        return Math.max(0, this.puntos.length - 1);
+      }
+
+      _key() {
+        return this.puntos.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)}`).join('|');
+      }
+
+      getControlEfectivos() {
+        const naturales = this.puntos.map((p) => p);
+        if (this.k <= 0) return naturales;
+        const key = this._key();
+        if (key !== this._keyBez) {
+          this._keyBez = key;
+          this._ctrlInterp = CurveMath.resolverControlInterpolante(this.puntos);
+        }
+        return naturales.map((p, i) => p.clone().lerp(this._ctrlInterp[i], this.k));
+      }
+
+      _recalcPoly() {
+        const key = this._key();
+        if (key === this._keyPoly) return;
+        this._keyPoly = key;
+        this._coefPoly = CurveMath.resolverPolinomica(this.puntos);
+      }
+
+      evaluarPoly(t) {
+        this._recalcPoly();
+        const coef = this._coefPoly;
+        if (!coef) return null;
+        let x = 0;
+        let y = 0;
+        let z = 0;
+        for (let j = 0; j < coef.length; j++) {
+          const pj = Math.pow(t, j);
+          x += coef[j].x * pj;
+          y += coef[j].y * pj;
+          z += coef[j].z * pj;
+        }
+        return new THREE.Vector3(x, y, z);
+      }
+
+      evaluarBezier(t) {
+        return CurveMath.evaluarDeCasteljau(this.getControlEfectivos(), t);
+      }
+
+      calcular(t) {
+        if (this.puntos.length < 2) return null;
+        if (this.modo === 'POLY') return this.evaluarPoly(t);
+        return this.evaluarBezier(t);
+      }
+    }
+
+    class CadKernel {
+      constructor() {
+        this.ready = false;
+        this.nextSketchId = 1;
+        this.nextBodyId = 1;
+        this.nextPlaneId = 1;
+      }
+
+      async init() {
+        const mod = await import('https://cdn.jsdelivr.net/npm/replicad-opencascadejs@0.19.0/+esm');
+        const factory = mod.default || mod.initOpenCascade || mod;
+
+        const wasmCandidates = [
+          'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@0.19.0/src/replicad_single.wasm',
+          'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@0.19.0/dist/replicad_single.wasm',
+          'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@0.19.0/replicad_single.wasm'
+        ];
+
+        let wasmUrl = wasmCandidates[0];
+        for (const url of wasmCandidates) {
+          const check = await fetch(url, { method: 'HEAD' });
+          if (check.ok) {
+            wasmUrl = url;
+            break;
+          }
+        }
+
+        const oc = await factory({
+          locateFile: (file) => file.endsWith('.wasm') ? wasmUrl : file
+        });
+        replicad.setOC(oc);
+        this.ready = true;
+      }
+
+      makePlane(origin = [0, 0, 0], xDir = [1, 0, 0], normal = [0, 1, 0]) {
+        return new replicad.Plane(origin, xDir, normal);
+      }
+
+      createPlaneRecord(yOffset) {
+        const id = this.nextPlaneId++;
+        return {
+          id,
+          name: `Plano #${id}`,
+          frame: {
+            origin: [0, yOffset, 0],
+            xDir: [1, 0, 0],
+            yDir: [0, 0, -1],
+            normal: [0, 1, 0]
+          }
+        };
+      }
+
+      createSketchRecord(data) {
+        const id = this.nextSketchId++;
+        const labelMap = { rect: 'Rectángulo', circle: 'Círculo', spline: 'Curva NURBS' };
+        return {
+          id,
+          name: `${labelMap[data.type] || 'Boceto'} #${id}`,
+          data: structuredClone(data)
+        };
+      }
+
+      buildReplicadSketch(sketchRecord, invertNormal = false) {
+        const s = sketchRecord.data;
+        const p = s.plane;
+        const normal = invertNormal ? [-p.normal[0], -p.normal[1], -p.normal[2]] : p.normal;
+        const plane = this.makePlane(p.origin, p.xDir, normal);
+
+        if (s.type === 'rect') {
+          return replicad.drawRectangle(s.w, s.h).sketchOnPlane(plane);
+        }
+        if (s.type === 'circle') {
+          return replicad.drawCircle(s.r).sketchOnPlane(plane);
+        }
+        if (s.type === 'spline') {
+          const pts = invertNormal ? s.points.map((pt) => [pt[0], -pt[1]]) : s.points;
+          const d = replicad.draw(pts[0]);
+          for (let i = 1; i < pts.length; i++) {
+            d.smoothSplineTo(pts[i]);
+          }
+          return d.close().sketchOnPlane(plane);
+        }
+        throw new Error('Tipo de boceto desconocido');
+      }
+
+      extrudeSketch(sketchRecord, depth) {
+        const invert = depth < 0;
+        const absDepth = Math.max(0.2, Math.abs(depth));
+        const sk = this.buildReplicadSketch(sketchRecord, invert);
+        const shape = sk.extrude(absDepth);
+        return this.createBodyRecord(shape, `Extrusión (${sketchRecord.name})`);
+      }
+
+      revolveSketch(sketchRecord) {
+        const sk = this.buildReplicadSketch(sketchRecord, false);
+        const p = sketchRecord.data.plane;
+        const offset = sketchRecord.data.type === 'rect'
+          ? sketchRecord.data.w * 0.5 + 12
+          : sketchRecord.data.type === 'circle'
+            ? sketchRecord.data.r + 12
+            : 25;
+        const axOrigin = [
+          p.origin[0] - p.xDir[0] * offset,
+          p.origin[1] - p.xDir[1] * offset,
+          p.origin[2] - p.xDir[2] * offset
+        ];
+        const shape = sk.revolve(p.yDir, { origin: axOrigin });
+        return this.createBodyRecord(shape, `Revolve (${sketchRecord.name})`);
+      }
+
+      createHoleFromSketch(sketchRecord, depth) {
+        const absDepth = Math.max(1, Math.abs(depth));
+        const sk = this.buildReplicadSketch(sketchRecord, true);
+        const shape = sk.extrude(absDepth);
+        return this.createBodyRecord(shape, 'Hole Tool');
+      }
+
+      loftSketches(sketchRecords, asSurface = false) {
+        if (sketchRecords.length < 2) {
+          throw new Error('Selecciona al menos 2 bocetos para Loft');
+        }
+        const p0 = sketchRecords[0].data.plane.origin;
+        const p1 = sketchRecords[1].data.plane.origin;
+        const dist = Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+        if (dist < 0.5) {
+          throw new Error('Los bocetos están en el mismo plano. Mueve uno en Y antes de hacer Loft.');
+        }
+        const built = sketchRecords.map((r) => this.buildReplicadSketch(r, false));
+        const arg = built.length === 2 ? built[1] : built.slice(1);
+        const shape = built[0].loftWith(arg, {}, asSurface);
+        return this.createBodyRecord(shape, asSurface ? 'Surface Loft' : 'Loft', null, null, asSurface);
+      }
+
+      loftAlongCurve(curva, baseRadius = 7, steps = 6, asSurface = false) {
+        const sketches = [];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const p = curva.calcular(t);
+          const pNext = curva.calcular(Math.min(1, t + 0.01));
+          const pPrev = curva.calcular(Math.max(0, t - 0.01));
+          const tan = pNext.clone().sub(pPrev);
+          if (tan.lengthSq() < 1e-6) tan.set(0, 1, 0);
+          tan.normalize();
+
+          const ref = Math.abs(tan.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+          const xDir = new THREE.Vector3().crossVectors(ref, tan).normalize();
+
+          const plane = this.makePlane(
+            [p.x, p.y, p.z],
+            [xDir.x, xDir.y, xDir.z],
+            [tan.x, tan.y, tan.z]
+          );
+          const r = Math.max(2, baseRadius * (1 - 0.35 * Math.sin(Math.PI * t)));
+          sketches.push(replicad.drawCircle(r).sketchOnPlane(plane));
+        }
+        const shape = sketches[0].loftWith(sketches.slice(1), {}, asSurface);
+        return this.createBodyRecord(shape, asSurface ? `Surface Sweep ${curva.modo}` : `Sweep ${curva.modo}`, null, null, asSurface);
+      }
+
+      createPrimitive(type, sizeA = 30, sizeB = 25) {
+        let shape;
+        const w = Math.max(2, sizeA);
+        const h = Math.max(2, sizeB);
+        if (type === 'box') {
+          shape = replicad.makeBox([-w * 0.5, 0, -w * 0.5], [w * 0.5, h, w * 0.5]);
+          return this.createBodyRecord(shape, 'Box');
+        }
+        if (type === 'cylinder') {
+          shape = replicad.makeCylinder(w * 0.5, h, [0, 0, 0], [0, 1, 0]);
+          return this.createBodyRecord(shape, 'Cylinder');
+        }
+        if (type === 'sphere') {
+          const r = w * 0.5;
+          shape = replicad.makeSphere(r, [0, r, 0]);
+          return this.createBodyRecord(shape, 'Sphere');
+        }
+        if (type === 'cone') {
+          const r1 = w * 0.5;
+          const r2 = Math.max(0.4, r1 * 0.25);
+          const sk1 = replicad.drawCircle(r1).sketchOnPlane(this.makePlane([0, 0, 0], [1, 0, 0], [0, 1, 0]));
+          const sk2 = replicad.drawCircle(r2).sketchOnPlane(this.makePlane([0, h, 0], [1, 0, 0], [0, 1, 0]));
+          shape = sk1.loftWith(sk2);
+          return this.createBodyRecord(shape, 'Cone');
+        }
+        if (type === 'torus') {
+          const maj = w * 0.5;
+          const tube = Math.max(2, maj * 0.3);
+          const plane = this.makePlane([maj, tube, 0], [1, 0, 0], [0, 0, 1]);
+          shape = replicad.drawCircle(tube).sketchOnPlane(plane).revolve([0, 1, 0], { origin: [0, 0, 0] });
+          return this.createBodyRecord(shape, 'Torus');
+        }
+        if (type === 'pipe') {
+          const rOut = w * 0.5;
+          const rIn = Math.max(1, rOut * 0.65);
+          const outer = replicad.makeCylinder(rOut, h, [0, 0, 0], [0, 1, 0]);
+          const inner = replicad.makeCylinder(rIn, h + 4, [0, -2, 0], [0, 1, 0]);
+          shape = outer.cut(inner);
+          return this.createBodyRecord(shape, 'Pipe');
+        }
+        throw new Error('Primitiva desconocida');
+      }
+
+      computeVerticesCenter(shape) {
+        const m = shape.mesh({ tolerance: 0.3, angularTolerance: 0.4 });
+        const v = m.vertices;
+        if (!v.length) return [0, 0, 0];
+        let minX = Infinity, maxX = -Infinity;
+        let minY = Infinity, maxY = -Infinity;
+        let minZ = Infinity, maxZ = -Infinity;
+        for (let i = 0; i < v.length; i += 3) {
+          if (v[i] < minX) minX = v[i];
+          if (v[i] > maxX) maxX = v[i];
+          if (v[i + 1] < minY) minY = v[i + 1];
+          if (v[i + 1] > maxY) maxY = v[i + 1];
+          if (v[i + 2] < minZ) minZ = v[i + 2];
+          if (v[i + 2] > maxZ) maxZ = v[i + 2];
+        }
+        return [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5];
+      }
+
+      createBodyRecord(shape, name = null, preserveTransform = null, existingId = null, isSurface = false) {
+        const id = existingId != null ? existingId : this.nextBodyId++;
+        const [cx, cy, cz] = this.computeVerticesCenter(shape);
+        const centered = shape.translate(-cx, -cy, -cz);
+        const tr = preserveTransform || {
+          position: [cx, cy, cz],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1]
+        };
+        const tess = this.tessellate(centered);
+        return {
+          id,
+          name: name || `Cuerpo #${id}`,
+          shape: centered,
+          isSurface,
+          transform: tr,
+          tess
+        };
+      }
+
+      tessellate(shape) {
+        const meshData = shape.mesh({ tolerance: 0.15, angularTolerance: 0.25 });
+        const edgeData = shape.meshEdges({ tolerance: 0.15, angularTolerance: 0.25 });
+        return { meshData, edgeData };
+      }
+
+      getWorldShape(body) {
+        let s = body.shape.clone();
+        const [rx, ry, rz] = body.transform.rotation;
+        const [px, py, pz] = body.transform.position;
+        const [sx, sy, sz] = body.transform.scale;
+        const avgScale = (sx + sy + sz) / 3;
+        if (Math.abs(avgScale - 1) > 1e-4) {
+          s = s.scale(avgScale, [0, 0, 0]);
+        }
+        if (Math.abs(rz) > 1e-4) s = s.rotate(THREE.MathUtils.radToDeg(rz), [0, 0, 0], [0, 0, 1]);
+        if (Math.abs(ry) > 1e-4) s = s.rotate(THREE.MathUtils.radToDeg(ry), [0, 0, 0], [0, 1, 0]);
+        if (Math.abs(rx) > 1e-4) s = s.rotate(THREE.MathUtils.radToDeg(rx), [0, 0, 0], [1, 0, 0]);
+        if (px || py || pz) s = s.translate(px, py, pz);
+        return s;
+      }
+
+      applyEdgeModifier(body, size, isFillet, edgeIds = []) {
+        let nextShape;
+        if (!edgeIds.length) {
+          nextShape = isFillet ? body.shape.fillet(size) : body.shape.chamfer(size);
+        } else {
+          const points = edgeIds.map((eid) => this.edgeSamplePoint(body, eid)).filter(Boolean);
+          const filterFn = (ef) => {
+            if (points.length === 1) return ef.containsPoint(points[0]);
+            return ef.either(points.map((pt) => (sub) => sub.containsPoint(pt)));
+          };
+          nextShape = isFillet ? body.shape.fillet(size, filterFn) : body.shape.chamfer(size, filterFn);
+        }
+        const tess = this.tessellate(nextShape);
+        return {
+          id: body.id,
+          name: body.name,
+          shape: nextShape,
+          isSurface: body.isSurface,
+          transform: structuredClone(body.transform),
+          tess
+        };
+      }
+
+      applyShell(body, thickness, faceIds = []) {
+        let nextShape;
+        if (!faceIds.length) {
+          nextShape = body.shape.shell(thickness);
+        } else {
+          const points = faceIds.map((fid) => this.faceSamplePoint(body, fid)).filter(Boolean);
+          const filterFn = (ff) => {
+            if (points.length === 1) return ff.containsPoint(points[0]);
+            return ff.either(points.map((pt) => (sub) => sub.containsPoint(pt)));
+          };
+          nextShape = body.shape.shell(thickness, filterFn);
+        }
+        const tess = this.tessellate(nextShape);
+        return {
+          id: body.id,
+          name: `${body.name} Shell`,
+          shape: nextShape,
+          isSurface: false,
+          transform: structuredClone(body.transform),
+          tess
+        };
+      }
+
+      thickenSurface(body, thickness) {
+        let nextShape;
+        if (typeof body.shape.thicken === 'function') {
+          nextShape = body.shape.thicken(thickness);
+        } else {
+          nextShape = body.shape.shell(thickness);
+        }
+        return this.createBodyRecord(nextShape, `${body.name} Solid`, structuredClone(body.transform), null, false);
+      }
+
+      mirrorBody(body) {
+        const ws = this.getWorldShape(body);
+        const mirrored = ws.mirror('YZ', [0, 0, 0], 'plane');
+        return this.createBodyRecord(mirrored, `${body.name} Mirror`);
+      }
+
+      patternBody(body, count = 3, spacing = 42) {
+        const results = [];
+        for (let i = 1; i < count; i++) {
+          const clone = this.createBodyRecord(body.shape.clone(), `${body.name} #${i + 1}`, {
+            position: [body.transform.position[0] + spacing * i, body.transform.position[1], body.transform.position[2]],
+            rotation: [...body.transform.rotation],
+            scale: [...body.transform.scale]
+          });
+          results.push(clone);
+        }
+        return results;
+      }
+
+      booleanOp(bodyA, bodyB, mode) {
+        const sA = this.getWorldShape(bodyA);
+        const sB = this.getWorldShape(bodyB);
+        let result;
+        if (mode === 'fuse') result = sA.fuse(sB);
+        else if (mode === 'cut') result = sA.cut(sB);
+        else result = sA.intersect(sB);
+        const label = mode === 'fuse' ? 'Union' : mode === 'cut' ? 'Cut' : 'Intersect';
+        return this.createBodyRecord(result, label);
+      }
+
+      booleanCutMultiple(targetBody, toolBody) {
+        const sTarget = this.getWorldShape(targetBody);
+        const sTool = this.getWorldShape(toolBody);
+        const result = sTarget.cut(sTool);
+        return this.createBodyRecord(result, targetBody.name);
+      }
+
+      booleanFuseMultiple(targetBody, toolBody) {
+        const sTarget = this.getWorldShape(targetBody);
+        const sTool = this.getWorldShape(toolBody);
+        const result = sTarget.fuse(sTool);
+        return this.createBodyRecord(result, targetBody.name);
+      }
+
+      edgeSamplePoint(body, edgeId) {
+        const { lines, edgeGroups } = body.tess.edgeData;
+        const g = edgeGroups.find((eg) => eg.edgeId === edgeId);
+        if (!g || g.count < 2) return null;
+        if (g.count === 2) {
+          const a = g.start * 3;
+          const b = (g.start + 1) * 3;
+          return [
+            (lines[a] + lines[b]) * 0.5,
+            (lines[a + 1] + lines[b + 1]) * 0.5,
+            (lines[a + 2] + lines[b + 2]) * 0.5
+          ];
+        }
+        const mid = (g.start + Math.floor(g.count / 2)) * 3;
+        return [lines[mid], lines[mid + 1], lines[mid + 2]];
+      }
+
+      faceSamplePoint(body, faceId) {
+        const { vertices, triangles, faceGroups } = body.tess.meshData;
+        const g = faceGroups.find((fg) => fg.faceId === faceId);
+        if (!g || g.count < 3) return null;
+        const i0 = triangles[g.start] * 3;
+        const i1 = triangles[g.start + 1] * 3;
+        const i2 = triangles[g.start + 2] * 3;
+        return [
+          (vertices[i0] + vertices[i1] + vertices[i2]) / 3,
+          (vertices[i0 + 1] + vertices[i1 + 1] + vertices[i2 + 1]) / 3,
+          (vertices[i0 + 2] + vertices[i1 + 2] + vertices[i2 + 2]) / 3
+        ];
+      }
+
+      facePlaneInWorld(body, faceId) {
+        const worldShape = this.getWorldShape(body);
+        const wTess = this.tessellate(worldShape);
+        const wg = wTess.meshData.faceGroups.find((fg) => fg.faceId === faceId) || wTess.meshData.faceGroups[0];
+        if (!wg) return null;
+
+        const wi0 = wTess.meshData.triangles[wg.start] * 3;
+        const wi1 = wTess.meshData.triangles[wg.start + 1] * 3;
+        const wi2 = wTess.meshData.triangles[wg.start + 2] * 3;
+        const wOrigin = new THREE.Vector3(
+          (wTess.meshData.vertices[wi0] + wTess.meshData.vertices[wi1] + wTess.meshData.vertices[wi2]) / 3,
+          (wTess.meshData.vertices[wi0 + 1] + wTess.meshData.vertices[wi1 + 1] + wTess.meshData.vertices[wi2 + 1]) / 3,
+          (wTess.meshData.vertices[wi0 + 2] + wTess.meshData.vertices[wi1 + 2] + wTess.meshData.vertices[wi2 + 2]) / 3
+        );
+        const wNormal = new THREE.Vector3(
+          wTess.meshData.normals[wi0],
+          wTess.meshData.normals[wi0 + 1],
+          wTess.meshData.normals[wi0 + 2]
+        ).normalize();
+
+        const ref = Math.abs(wNormal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+        const xDir = new THREE.Vector3().crossVectors(ref, wNormal).normalize();
+        const yDir = new THREE.Vector3().crossVectors(wNormal, xDir).normalize();
+
+        return {
+          origin: [wOrigin.x, wOrigin.y, wOrigin.z],
+          xDir: [xDir.x, xDir.y, xDir.z],
+          yDir: [yDir.x, yDir.y, yDir.z],
+          normal: [wNormal.x, wNormal.y, wNormal.z]
+        };
+      }
+
+      exportBlob(bodies, format) {
+        const shapes = bodies.map((b) => this.getWorldShape(b));
+        const compound = shapes.length === 1 ? shapes[0] : replicad.makeCompound(shapes);
+        return format === 'step' ? compound.blobSTEP() : compound.blobSTL({ binary: true });
+      }
+    }
+
+    class Viewport {
+      constructor(container) {
+        this.container = container;
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x161920);
+
+        const w = container.clientWidth || 800;
+        const h = container.clientHeight || 600;
+        this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 10000);
+        this.camera.position.set(95, 85, 115);
+
+        this.renderer = new THREE.WebGLRenderer({ antialias: true });
+        this.renderer.setSize(w, h);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        container.appendChild(this.renderer.domElement);
+
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true;
+        this.controls.dampingFactor = 0.08;
+
+        this.transform = new TransformControls(this.camera, this.renderer.domElement);
+        this.transform.setSize(1.05);
+        this.scene.add(this.transform);
+
+        this.scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+        const d1 = new THREE.DirectionalLight(0xffffff, 1.1);
+        d1.position.set(100, 160, 120);
+        this.scene.add(d1);
+
+        const d2 = new THREE.DirectionalLight(0x8bb8ff, 0.45);
+        d2.position.set(-90, 40, -100);
+        this.scene.add(d2);
+
+        this.scene.add(new THREE.GridHelper(300, 60, 0x4b5568, 0x242934));
+        this.scene.add(new THREE.AxesHelper(12));
+
+        this.planeVisuals = new THREE.Group();
+        this.scene.add(this.planeVisuals);
+
+        this.raycaster = new THREE.Raycaster();
+        this.raycaster.params.Line.threshold = 1.8;
+
+        this.onRenderFrame = () => {};
+        window.addEventListener('resize', () => this.resize());
+        this.animate();
+      }
+
+      resize() {
+        const w = this.container.clientWidth;
+        const h = this.container.clientHeight;
+        if (!w || !h) return;
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(w, h);
+      }
+
+      syncPlanes(planes, activePlaneId) {
+        while (this.planeVisuals.children.length) {
+          const c = this.planeVisuals.children.pop();
+          c.geometry.dispose();
+          c.material.dispose();
+        }
+        for (const p of planes) {
+          const isAct = p.id === activePlaneId;
+          const geo = new THREE.PlaneGeometry(90, 90);
+          geo.rotateX(-Math.PI / 2);
+          const mat = new THREE.MeshBasicMaterial({
+            color: isAct ? 0x38bdf8 : 0x64748b,
+            transparent: true,
+            opacity: isAct ? 0.22 : 0.1,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(...p.frame.origin);
+          this.planeVisuals.add(mesh);
+        }
+      }
+
+      setOrbitEnabled(enabled) {
+        this.controls.enabled = enabled;
+      }
+
+      setOrbitRotate(enabled) {
+        this.controls.enableRotate = enabled;
+      }
+
+      toNDC(event) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        return new THREE.Vector2(
+          ((event.clientX - rect.left) / rect.width) * 2 - 1,
+          -((event.clientY - rect.top) / rect.height) * 2 + 1
+        );
+      }
+
+      projectToScreen(vec3) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const v = vec3.clone().project(this.camera);
+        return {
+          x: rect.left + (v.x * 0.5 + 0.5) * rect.width,
+          y: rect.top + (-v.y * 0.5 + 0.5) * rect.height
+        };
+      }
+
+      raycastPlaneFrame(event, frame) {
+        const origin = new THREE.Vector3(...frame.origin);
+        const normal = new THREE.Vector3(...frame.normal).normalize();
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin);
+        this.raycaster.setFromCamera(this.toNDC(event), this.camera);
+        const hit = new THREE.Vector3();
+        const ok = this.raycaster.ray.intersectPlane(plane, hit);
+        return ok ? hit : null;
+      }
+
+      raycastObjects(event, objects, recursive = false) {
+        this.raycaster.setFromCamera(this.toNDC(event), this.camera);
+        const hits = this.raycaster.intersectObjects(objects, recursive);
+        return hits[0] || null;
+      }
+
+      fit(meshes) {
+        if (!meshes.length) {
+          this.camera.position.set(95, 85, 115);
+          this.controls.target.set(0, 0, 0);
+          this.controls.update();
+          return;
+        }
+        const box = new THREE.Box3();
+        for (const m of meshes) box.expandByObject(m);
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const dist = Math.max(size.x, size.y, size.z, 25) * 1.9;
+        this.controls.target.copy(center);
+        this.camera.position.set(center.x + dist * 0.75, center.y + dist * 0.65, center.z + dist * 0.85);
+        this.controls.update();
+      }
+
+      animate() {
+        requestAnimationFrame(() => this.animate());
+        this.onRenderFrame();
+        this.controls.update();
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    class ExtrudeHandle {
+      constructor(viewport) {
+        this.vp = viewport;
+        this.group = new THREE.Group();
+        this.group.visible = false;
+
+        const stemGeo = new THREE.CylinderGeometry(0.45, 0.45, 14, 12);
+        stemGeo.translate(0, 7, 0);
+        const coneGeo = new THREE.ConeGeometry(1.7, 4.5, 16);
+        coneGeo.translate(0, 15.5, 0);
+
+        this.mat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, depthTest: false });
+        this.stem = new THREE.Mesh(stemGeo, this.mat);
+        this.cone = new THREE.Mesh(coneGeo, this.mat);
+        this.stem.renderOrder = 999;
+        this.cone.renderOrder = 999;
+        this.group.add(this.stem);
+        this.group.add(this.cone);
+
+        this.previewMesh = null;
+        this.vp.scene.add(this.group);
+
+        this.active = false;
+        this.dragging = false;
+        this.origin = new THREE.Vector3();
+        this.dir = new THREE.Vector3(0, 1, 0);
+        this.dragPlane = new THREE.Plane();
+        this.startT = 0;
+        this.currentDist = 0;
+
+        this.onDragging = () => {};
+        this.onCommit = () => {};
+      }
+
+      attachToPlane(plane) {
+        if (!plane) {
+          this.hide();
+          return;
+        }
+        this.active = true;
+        this.origin.set(...plane.origin);
+        this.dir.set(...plane.normal).normalize();
+        this.group.position.copy(this.origin);
+        this.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.dir);
+        this.group.visible = true;
+      }
+
+      hide() {
+        this.active = false;
+        this.dragging = false;
+        this.group.visible = false;
+        this.clearPreview();
+      }
+
+      hitTest(event) {
+        if (!this.active || !this.group.visible) return false;
+        const hit = this.vp.raycastObjects(event, [this.cone, this.stem], false);
+        return !!hit;
+      }
+
+      beginDrag(event, sketchData) {
+        this.dragging = true;
+        this.sketchData = sketchData;
+        this.vp.setOrbitEnabled(false);
+
+        const camDir = new THREE.Vector3();
+        this.vp.camera.getWorldDirection(camDir);
+        const side = new THREE.Vector3().crossVectors(this.dir, camDir);
+        if (side.lengthSq() < 1e-5) side.set(1, 0, 0);
+        const planeNormal = new THREE.Vector3().crossVectors(side, this.dir).normalize();
+        this.dragPlane.setFromNormalAndCoplanarPoint(planeNormal, this.origin);
+
+        const hit = this._intersectDragPlane(event);
+        this.startT = hit ? hit.clone().sub(this.origin).dot(this.dir) : 0;
+        this.currentDist = 0;
+      }
+
+      moveDrag(event) {
+        if (!this.dragging) return;
+        const hit = this._intersectDragPlane(event);
+        if (!hit) return;
+        const t = hit.clone().sub(this.origin).dot(this.dir);
+        const rawDist = t - this.startT;
+        this.currentDist = Math.round(rawDist);
+        if (Math.abs(this.currentDist) < 1) this.currentDist = rawDist >= 0 ? 1 : -1;
+        this.updatePreview(this.currentDist);
+        this.onDragging(this.currentDist);
+      }
+
+      endDrag() {
+        if (!this.dragging) return;
+        this.dragging = false;
+        this.vp.setOrbitEnabled(true);
+        const d = this.currentDist;
+        this.clearPreview();
+        if (Math.abs(d) >= 1) {
+          this.onCommit(d);
+        }
+      }
+
+      _intersectDragPlane(event) {
+        this.vp.raycaster.setFromCamera(this.vp.toNDC(event), this.vp.camera);
+        const hit = new THREE.Vector3();
+        return this.vp.raycaster.ray.intersectPlane(this.dragPlane, hit) ? hit : null;
+      }
+
+      updatePreview(dist) {
+        this.clearPreview();
+        const s = this.sketchData;
+        if (!s) return;
+        const shape = new THREE.Shape();
+        if (s.type === 'rect') {
+          shape.moveTo(-s.w / 2, -s.h / 2);
+          shape.lineTo(s.w / 2, -s.h / 2);
+          shape.lineTo(s.w / 2, s.h / 2);
+          shape.lineTo(-s.w / 2, s.h / 2);
+          shape.closePath();
+        } else if (s.type === 'circle') {
+          shape.absarc(0, 0, s.r, 0, Math.PI * 2, false);
+        } else if (s.type === 'spline') {
+          shape.moveTo(s.points[0][0], s.points[0][1]);
+          for (let i = 1; i < s.points.length; i++) shape.lineTo(s.points[i][0], s.points[i][1]);
+          shape.closePath();
+        }
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: Math.abs(dist), bevelEnabled: false });
+        geo.rotateX(-Math.PI / 2);
+        if (dist < 0) geo.translate(0, dist, 0);
+
+        const isCut = dist < 0;
+        const mat = new THREE.MeshBasicMaterial({
+          color: isCut ? 0xff4d6d : 0x4dff9e,
+          transparent: true,
+          opacity: 0.38,
+          side: THREE.DoubleSide,
+          depthTest: false
+        });
+        this.previewMesh = new THREE.Mesh(geo, mat);
+        const f = s.plane;
+        const basis = new THREE.Matrix4().makeBasis(
+          new THREE.Vector3(...f.xDir),
+          new THREE.Vector3(...f.normal),
+          new THREE.Vector3(...f.yDir).negate()
+        );
+        this.previewMesh.position.set(...f.origin);
+        this.previewMesh.quaternion.setFromRotationMatrix(basis);
+        this.vp.scene.add(this.previewMesh);
+      }
+
+      clearPreview() {
+        if (!this.previewMesh) return;
+        this.vp.scene.remove(this.previewMesh);
+        this.previewMesh.geometry.dispose();
+        this.previewMesh.material.dispose();
+        this.previewMesh = null;
+      }
+    }
+
+    class Sketcher {
+      constructor(viewport, getSnap, getFrame) {
+        this.vp = viewport;
+        this.getSnap = getSnap;
+        this.getFrame = getFrame;
+
+        this.tool = null;
+        this.anchor = null;
+        this.frame = null;
+        this.previewLine = null;
+        this.cursorDot = null;
+        this.sketchGroups = new Map();
+
+        this.onStatus = () => {};
+        this.onCoords = () => {};
+        this.onSketchCreated = () => {};
+      }
+
+      setTool(tool) {
+        this.tool = tool;
+        this.anchor = null;
+        this.vp.setOrbitRotate(!tool);
+        if (tool) {
+          this.frame = this.getFrame();
+          this.onStatus(
+            tool === 'rect'
+              ? 'Rectángulo: clic en primera esquina sobre el plano.'
+              : 'Círculo: clic en el centro sobre el plano.'
+          );
+        } else {
+          this.clearPreview();
+          this.removeCursorDot();
+        }
+      }
+
+      worldTo2D(pt, frame) {
+        const o = new THREE.Vector3(...frame.origin);
+        const xDir = new THREE.Vector3(...frame.xDir);
+        const yDir = new THREE.Vector3(...frame.yDir);
+        const d = pt.clone().sub(o);
+        return { x: d.dot(xDir), y: d.dot(yDir) };
+      }
+
+      local2DToWorld(x, y, frame) {
+        const o = new THREE.Vector3(...frame.origin);
+        const xDir = new THREE.Vector3(...frame.xDir);
+        const yDir = new THREE.Vector3(...frame.yDir);
+        const n = new THREE.Vector3(...frame.normal);
+        return o.addScaledVector(xDir, x).addScaledVector(yDir, y).addScaledVector(n, 0.08);
+      }
+
+      snap2D(p) {
+        const s = this.getSnap();
+        if (!s || s <= 0) return p;
+        return { x: Math.round(p.x / s) * s, y: Math.round(p.y / s) * s };
+      }
+
+      pointerDown(event) {
+        if (!this.tool) return;
+        const hit = this.vp.raycastPlaneFrame(event, this.frame);
+        if (!hit) return;
+        const p2 = this.snap2D(this.worldTo2D(hit, this.frame));
+
+        if (!this.anchor) {
+          this.anchor = p2;
+          this.onStatus(
+            this.tool === 'rect'
+              ? 'Clic en la esquina opuesta.'
+              : 'Clic para fijar el radio.'
+          );
+          return;
+        }
+
+        const data = this.buildData(this.anchor, p2);
+        this.anchor = null;
+        this.clearPreview();
+        if (!data) {
+          this.onStatus('Dimensión mínima de 1 mm.');
+          return;
+        }
+        this.onSketchCreated(data);
+      }
+
+      pointerMove(event) {
+        const frame = this.frame || { origin: [0, 0, 0], xDir: [1, 0, 0], yDir: [0, 0, -1], normal: [0, 1, 0] };
+        const hit = this.vp.raycastPlaneFrame(event, frame);
+        if (!hit) return;
+        const p2 = this.snap2D(this.worldTo2D(hit, frame));
+        this.onCoords(hit.x, hit.z);
+
+        if (!this.tool) return;
+        this.drawCursorDot(this.local2DToWorld(p2.x, p2.y, this.frame));
+
+        if (!this.anchor) return;
+        const data = this.buildData(this.anchor, p2);
+        if (data) this.drawPreview(data);
+      }
+
+      buildData(p1, p2) {
+        const f = this.frame;
+        if (this.tool === 'rect') {
+          const w = Math.abs(p2.x - p1.x);
+          const h = Math.abs(p2.y - p1.y);
+          if (w < 1 || h < 1) return null;
+          const cx = (p1.x + p2.x) * 0.5;
+          const cy = (p1.y + p2.y) * 0.5;
+          const worldOrigin = this.local2DToWorld(cx, cy, f);
+          return {
+            type: 'rect',
+            w,
+            h,
+            plane: {
+              origin: [worldOrigin.x, worldOrigin.y, worldOrigin.z],
+              xDir: [...f.xDir],
+              yDir: [...f.yDir],
+              normal: [...f.normal]
+            }
+          };
+        }
+        if (this.tool === 'circle') {
+          const r = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+          if (r < 1) return null;
+          const worldOrigin = this.local2DToWorld(p1.x, p1.y, f);
+          return {
+            type: 'circle',
+            r,
+            plane: {
+              origin: [worldOrigin.x, worldOrigin.y, worldOrigin.z],
+              xDir: [...f.xDir],
+              yDir: [...f.yDir],
+              normal: [...f.normal]
+            }
+          };
+        }
+        return null;
+      }
+
+      buildLocalPoints(data) {
+        const pts = [];
+        if (data.type === 'rect') {
+          const hx = data.w * 0.5;
+          const hy = data.h * 0.5;
+          pts.push(
+            new THREE.Vector3(-hx, 0.12, hy),
+            new THREE.Vector3(hx, 0.12, hy),
+            new THREE.Vector3(hx, 0.12, -hy),
+            new THREE.Vector3(-hx, 0.12, -hy),
+            new THREE.Vector3(-hx, 0.12, hy)
+          );
+        } else if (data.type === 'circle') {
+          const segs = 48;
+          for (let i = 0; i <= segs; i++) {
+            const a = (i / segs) * Math.PI * 2;
+            pts.push(new THREE.Vector3(Math.cos(a) * data.r, 0.12, -Math.sin(a) * data.r));
+          }
+        } else if (data.type === 'spline') {
+          for (const p of data.points) {
+            pts.push(new THREE.Vector3(p[0], 0.12, -p[1]));
+          }
+          pts.push(new THREE.Vector3(data.points[0][0], 0.12, -data.points[0][1]));
+        }
+        return pts;
+      }
+
+      buildLocalShape(data) {
+        const shape = new THREE.Shape();
+        if (data.type === 'rect') {
+          const hx = data.w * 0.5;
+          const hy = data.h * 0.5;
+          shape.moveTo(-hx, -hy);
+          shape.lineTo(hx, -hy);
+          shape.lineTo(hx, hy);
+          shape.lineTo(-hx, hy);
+          shape.closePath();
+        } else if (data.type === 'circle') {
+          shape.absarc(0, 0, data.r, 0, Math.PI * 2, false);
+        } else if (data.type === 'spline') {
+          shape.moveTo(data.points[0][0], data.points[0][1]);
+          for (let i = 1; i < data.points.length; i++) shape.lineTo(data.points[i][0], data.points[i][1]);
+          shape.closePath();
+        }
+        return shape;
+      }
+
+      drawPreview(data) {
+        this.clearPreview();
+        const pts = this.buildLocalPoints(data).map((p) => {
+          return this.local2DToWorld(p.x, -p.z, data.plane);
+        });
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        const mat = new THREE.LineBasicMaterial({ color: 0x6ab0ff });
+        this.previewLine = new THREE.Line(geo, mat);
+        this.vp.scene.add(this.previewLine);
+      }
+
+      clearPreview() {
+        if (!this.previewLine) return;
+        this.vp.scene.remove(this.previewLine);
+        this.previewLine.geometry.dispose();
+        this.previewLine.material.dispose();
+        this.previewLine = null;
+      }
+
+      drawCursorDot(pos) {
+        if (!this.cursorDot) {
+          const geo = new THREE.SphereGeometry(0.9, 12, 12);
+          const mat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
+          this.cursorDot = new THREE.Mesh(geo, mat);
+          this.vp.scene.add(this.cursorDot);
+        }
+        this.cursorDot.position.copy(pos);
+      }
+
+      removeCursorDot() {
+        if (!this.cursorDot) return;
+        this.vp.scene.remove(this.cursorDot);
+        this.cursorDot.geometry.dispose();
+        this.cursorDot.material.dispose();
+        this.cursorDot = null;
+      }
+
+      syncSketches(sketches, selectedSketchIds) {
+        for (const entry of this.sketchGroups.values()) {
+          this.vp.scene.remove(entry.group);
+          entry.line.geometry.dispose();
+          entry.line.material.dispose();
+          entry.fill.geometry.dispose();
+          entry.fill.material.dispose();
+          entry.dot.geometry.dispose();
+          entry.dot.material.dispose();
+        }
+        this.sketchGroups.clear();
+
+        for (const sk of sketches) {
+          const isSel = selectedSketchIds.has(sk.id);
+          const color = isSel ? 0xffe066 : 0x4fc3f7;
+          const group = new THREE.Group();
+          group.userData.sketchId = sk.id;
+
+          const f = sk.data.plane;
+          const basis = new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(...f.xDir),
+            new THREE.Vector3(...f.normal),
+            new THREE.Vector3(...f.yDir).negate()
+          );
+          group.position.set(...f.origin);
+          group.quaternion.setFromRotationMatrix(basis);
+
+          const pts = this.buildLocalPoints(sk.data);
+          const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+          const lineMat = new THREE.LineBasicMaterial({ color, depthTest: false });
+          const line = new THREE.Line(lineGeo, lineMat);
+          line.renderOrder = isSel ? 20 : 10;
+
+          const shape = this.buildLocalShape(sk.data);
+          const fillGeo = new THREE.ShapeGeometry(shape);
+          fillGeo.rotateX(-Math.PI / 2);
+          fillGeo.translate(0, 0.1, 0);
+          const fillMat = new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: isSel ? 0.35 : 0.12,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          const fill = new THREE.Mesh(fillGeo, fillMat);
+          fill.userData.sketchId = sk.id;
+
+          const dot = new THREE.Mesh(
+            new THREE.SphereGeometry(isSel ? 1.1 : 0.7, 10, 10),
+            new THREE.MeshBasicMaterial({ color, depthTest: false })
+          );
+          dot.renderOrder = 21;
+
+          group.add(line);
+          group.add(fill);
+          group.add(dot);
+          this.vp.scene.add(group);
+          this.sketchGroups.set(sk.id, { sketch: sk, group, line, fill, dot });
+        }
+      }
+
+      getSketchGroup(id) {
+        return this.sketchGroups.get(id)?.group || null;
+      }
+
+      getSketchFillMeshes() {
+        return [...this.sketchGroups.values()].map((e) => e.fill);
+      }
+
+      applyGroupToSketchPlane(sketch, group) {
+        const q = group.quaternion;
+        const xDir = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize();
+        const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(q).normalize();
+        const yDir = new THREE.Vector3(0, 0, -1).applyQuaternion(q).normalize();
+        sketch.data.plane = {
+          origin: [group.position.x, group.position.y, group.position.z],
+          xDir: [xDir.x, xDir.y, xDir.z],
+          yDir: [yDir.x, yDir.y, yDir.z],
+          normal: [normal.x, normal.y, normal.z]
+        };
+      }
+    }
+
+    class CurveEditor {
+      constructor(viewport) {
+        this.vp = viewport;
+        this.paleta = [0x4fc3f7, 0xff7043, 0xab47bc, 0x66bb6a, 0xffca28, 0x26c6da, 0xec407a, 0x8d6e63, 0x7e57c2, 0x26a69a];
+        this.curva = new Curva([]);
+        this.nodos = [];
+        this.dragControls = null;
+        this.enabled = false;
+        this.t = 0;
+        this.autoplay = false;
+        this.velocidad = 0.4;
+        this.maxPts = 240;
+
+        const geoLinea = new THREE.BufferGeometry();
+        geoLinea.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxPts * 3), 3));
+        this.matLinea = new THREE.LineBasicMaterial({ color: 0xffd54f });
+        this.linea = new THREE.Line(geoLinea, this.matLinea);
+        this.vp.scene.add(this.linea);
+
+        const geoPoly = new THREE.BufferGeometry();
+        geoPoly.setAttribute('position', new THREE.BufferAttribute(new Float32Array(30 * 3), 3));
+        this.matPoly = new THREE.LineDashedMaterial({ color: 0x888888, dashSize: 3, gapSize: 2 });
+        this.poly = new THREE.Line(geoPoly, this.matPoly);
+        this.vp.scene.add(this.poly);
+
+        this.movil = this.createSphere(0xffd54f, 1.3);
+        this.vp.scene.add(this.movil);
+
+        this.onPointsChanged = () => {};
+        this.onPointDragged = () => {};
+        this.onTimeAuto = () => {};
+      }
+
+      setEditable(enabled) {
+        this.enabled = enabled;
+        if (this.dragControls) this.dragControls.enabled = enabled;
+        for (const n of this.nodos) n.mesh.visible = enabled;
+        this.poly.visible = enabled;
+        this.movil.visible = enabled;
+      }
+
+      createSphere(color, radius = 2.0) {
+        const geo = new THREE.SphereGeometry(radius, 20, 14);
+        const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 });
+        return new THREE.Mesh(geo, mat);
+      }
+
+      generatePoints(N) {
+        for (const n of this.nodos) {
+          this.vp.scene.remove(n.mesh);
+          n.mesh.geometry.dispose();
+          n.mesh.material.dispose();
+        }
+        this.nodos = [];
+        if (this.dragControls) this.dragControls.dispose();
+
+        const ancho = 70;
+        for (let i = 0; i < N; i++) {
+          const u = N > 1 ? i / (N - 1) : 0;
+          const x = -ancho * 0.5 + u * ancho;
+          const y = 10 + 25 * Math.sin(Math.PI * u);
+          const z = 25 * Math.cos(Math.PI * u) - 25;
+          const mesh = this.createSphere(this.paleta[i % this.paleta.length]);
+          mesh.position.set(x, y, z);
+          mesh.visible = this.enabled;
+          this.vp.scene.add(mesh);
+          this.nodos.push({ mesh });
+        }
+
+        this.dragControls = new DragControls(
+          this.nodos.map((n) => n.mesh),
+          this.vp.camera,
+          this.vp.renderer.domElement
+        );
+        this.dragControls.enabled = this.enabled;
+        this.dragControls.addEventListener('dragstart', () => {
+          this.vp.controls.enabled = false;
+        });
+        this.dragControls.addEventListener('dragend', () => {
+          this.vp.controls.enabled = true;
+        });
+        this.dragControls.addEventListener('drag', () => {
+          this.onPointDragged(this.getPoints());
+        });
+
+        this.curva.puntos = this.getPoints();
+        this.setEditable(this.enabled);
+        this.onPointsChanged(this.curva.puntos, this.curva.getGrado());
+      }
+
+      getPoints() {
+        return this.nodos.map((n) => n.mesh.position);
+      }
+
+      setPointAxis(index, axis, val) {
+        if (!this.nodos[index]) return;
+        this.nodos[index].mesh.position[axis] = val;
+      }
+
+      update(delta) {
+        if (this.autoplay) {
+          this.t += this.velocidad * delta;
+          if (this.t > 1) this.t = 0;
+          this.onTimeAuto(this.t);
+        }
+
+        const posAttr = this.linea.geometry.attributes.position;
+        for (let i = 0; i < this.maxPts; i++) {
+          const tt = i / (this.maxPts - 1);
+          const p = this.curva.calcular(tt);
+          if (!p) break;
+          posAttr.setXYZ(i, p.x, p.y, p.z);
+        }
+        posAttr.needsUpdate = true;
+        this.linea.geometry.setDrawRange(0, this.maxPts);
+        this.matLinea.color.set(this.curva.modo === 'POLY' ? 0x26c6da : 0xffd54f);
+
+        const ctrl = this.curva.modo === 'POLY' ? this.curva.puntos : this.curva.getControlEfectivos();
+        const polyAttr = this.poly.geometry.attributes.position;
+        for (let i = 0; i < ctrl.length; i++) {
+          polyAttr.setXYZ(i, ctrl[i].x, ctrl[i].y, ctrl[i].z);
+        }
+        polyAttr.needsUpdate = true;
+        this.poly.geometry.setDrawRange(0, ctrl.length);
+        this.poly.computeLineDistances();
+
+        const pm = this.curva.calcular(this.t);
+        if (pm) this.movil.position.copy(pm);
+      }
+    }
+
+    class SceneView {
+      constructor(viewport, sketcher) {
+        this.vp = viewport;
+        this.sketcher = sketcher;
+        this.blenderMode = 'object';
+        this.editSubMode = 'face';
+        this.items = new Map();
+        this.selectedBodyIds = new Set();
+        this.activeBodyId = null;
+        this.selectedFaces = [];
+        this.selectedEdges = [];
+        this.selectedVertices = [];
+        this.highlightGroup = new THREE.Group();
+        this.vertexHandles = new THREE.Group();
+        this.vp.scene.add(this.highlightGroup);
+        this.vp.scene.add(this.vertexHandles);
+
+        this.onSelectionChange = () => {};
+        this.onTransformChange = () => {};
+        this.onSketchPicked = () => {};
+        this.onSketchTransformed = () => {};
+        this.onVertexPicked = () => {};
+
+        this.vp.transform.addEventListener('dragging-changed', (e) => {
+          this.vp.controls.enabled = !e.value;
+        });
+
+        this.vp.transform.addEventListener('objectChange', () => {
+          const obj = this.vp.transform.object;
+          if (!obj) return;
+          if (obj.userData.sketchId) {
+            this.onSketchTransformed(obj.userData.sketchId, obj);
+            return;
+          }
+          const bodyId = obj.userData.bodyId;
+          const item = this.items.get(bodyId);
+          if (!item) return;
+          item.body.transform.position = [obj.position.x, obj.position.y, obj.position.z];
+          item.body.transform.rotation = [obj.rotation.x, obj.rotation.y, obj.rotation.z];
+          item.body.transform.scale = [obj.scale.x, obj.scale.y, obj.scale.z];
+          this.onTransformChange(item.body);
+        });
+      }
+
+      setBlenderMode(mode) {
+        this.blenderMode = mode;
+        this.selectedFaces = [];
+        this.selectedEdges = [];
+        this.selectedVertices = [];
+        this.refreshHighlights();
+        this.syncVertexHandles();
+        this.onSelectionChange();
+      }
+
+      setEditSubMode(sub) {
+        this.editSubMode = sub;
+        this.selectedFaces = [];
+        this.selectedEdges = [];
+        this.selectedVertices = [];
+        this.refreshHighlights();
+        this.syncVertexHandles();
+        this.onSelectionChange();
+      }
+
+      setGizmoMode(mode) {
+        this.vp.transform.setMode(mode);
+      }
+
+      attachGizmoTo(object3d) {
+        if (object3d) this.vp.transform.attach(object3d);
+        else this.vp.transform.detach();
+      }
+
+      syncBodies(bodies) {
+        for (const item of this.items.values()) {
+          this.vp.scene.remove(item.mesh);
+          item.mesh.geometry.dispose();
+          item.mesh.material.dispose();
+          item.edges.geometry.dispose();
+          item.edges.material.dispose();
+        }
+        this.items.clear();
+
+        for (const b of bodies) {
+          const { meshData, edgeData } = b.tess;
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(meshData.vertices, 3));
+          geo.setAttribute('normal', new THREE.Float32BufferAttribute(meshData.normals, 3));
+          geo.setIndex(meshData.triangles);
+
+          const mat = new THREE.MeshStandardMaterial({
+            color: b.isSurface ? 0xf59e0b : 0x4f8ef7,
+            roughness: 0.42,
+            metalness: 0.14,
+            side: b.isSurface ? THREE.DoubleSide : THREE.FrontSide
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.userData.bodyId = b.id;
+
+          const eGeo = new THREE.BufferGeometry();
+          eGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgeData.lines, 3));
+          const eMat = new THREE.LineBasicMaterial({ color: 0x101318 });
+          const edges = new THREE.LineSegments(eGeo, eMat);
+          edges.userData.bodyId = b.id;
+          mesh.add(edges);
+
+          mesh.position.set(...b.transform.position);
+          mesh.rotation.set(...b.transform.rotation);
+          mesh.scale.set(...b.transform.scale);
+
+          this.vp.scene.add(mesh);
+          this.items.set(b.id, { body: b, mesh, edges });
+        }
+
+        const valid = new Set(bodies.map((b) => b.id));
+        for (const id of [...this.selectedBodyIds]) {
+          if (!valid.has(id)) this.selectedBodyIds.delete(id);
+        }
+        if (!valid.has(this.activeBodyId)) {
+          this.activeBodyId = [...this.selectedBodyIds][0] || null;
+        }
+        this.selectedFaces = this.selectedFaces.filter((f) => valid.has(f.bodyId));
+        this.selectedEdges = this.selectedEdges.filter((e) => valid.has(e.bodyId));
+
+        this.refreshColors();
+        this.refreshHighlights();
+        this.syncVertexHandles();
+      }
+
+      applyTransformToMesh(body) {
+        const item = this.items.get(body.id);
+        if (!item) return;
+        item.mesh.position.set(...body.transform.position);
+        item.mesh.rotation.set(...body.transform.rotation);
+        item.mesh.scale.set(...body.transform.scale);
+      }
+
+      toggleAllObjects() {
+        const allIds = [...this.items.keys()];
+        if (!allIds.length) return;
+        if (this.selectedBodyIds.size === allIds.length) {
+          this.selectedBodyIds.clear();
+          this.activeBodyId = null;
+        } else {
+          this.selectedBodyIds = new Set(allIds);
+          this.activeBodyId = allIds[allIds.length - 1];
+        }
+        this.refreshColors();
+        this.onSelectionChange();
+      }
+
+      boxSelectObjects(rect, additive) {
+        if (!additive) {
+          this.selectedBodyIds.clear();
+          this.activeBodyId = null;
+        }
+        const minX = Math.min(rect.x1, rect.x2);
+        const maxX = Math.max(rect.x1, rect.x2);
+        const minY = Math.min(rect.y1, rect.y2);
+        const maxY = Math.max(rect.y1, rect.y2);
+
+        for (const [id, item] of this.items) {
+          const box = new THREE.Box3().setFromObject(item.mesh);
+          const center = box.getCenter(new THREE.Vector3());
+          const sp = this.vp.projectToScreen(center);
+          if (sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY) {
+            this.selectedBodyIds.add(id);
+            this.activeBodyId = id;
+          }
+        }
+        this.refreshColors();
+        this.onSelectionChange();
+      }
+
+      click(event) {
+        const multi = event.shiftKey || event.ctrlKey;
+
+        if (this.blenderMode === 'object' || this.blenderMode === 'curve') {
+          const meshHits = this.vp.raycastObjects(event, this.getMeshes(), false);
+          const sketchHits = this.vp.raycastObjects(event, this.sketcher.getSketchFillMeshes(), false);
+
+          const useSketch = sketchHits && (!meshHits || sketchHits.distance <= meshHits.distance + 0.5);
+
+          if (useSketch && sketchHits) {
+            const skId = sketchHits.object.userData.sketchId;
+            if (!multi) {
+              this.selectedBodyIds.clear();
+              this.activeBodyId = null;
+              this.refreshColors();
+            }
+            this.onSketchPicked(skId, multi);
+            return;
+          }
+
+          if (this.blenderMode === 'object') {
+            if (!meshHits) {
+              if (!multi) {
+                this.selectedBodyIds.clear();
+                this.activeBodyId = null;
+                this.onSketchPicked(null, false);
+              }
+            } else {
+              const bodyId = meshHits.object.userData.bodyId;
+              if (!multi) {
+                this.selectedBodyIds = new Set([bodyId]);
+                this.activeBodyId = bodyId;
+                this.onSketchPicked(null, false);
+              } else {
+                if (this.selectedBodyIds.has(bodyId)) {
+                  this.selectedBodyIds.delete(bodyId);
+                  if (this.activeBodyId === bodyId) {
+                    this.activeBodyId = [...this.selectedBodyIds][0] || null;
+                  }
+                } else {
+                  this.selectedBodyIds.add(bodyId);
+                  this.activeBodyId = bodyId;
+                }
+              }
+            }
+            this.refreshColors();
+            this.onSelectionChange();
+          }
+          return;
+        }
+
+        if (this.blenderMode !== 'edit') return;
+
+        if (this.editSubMode === 'vertex') {
+          const hit = this.vp.raycastObjects(event, this.vertexHandles.children, false);
+          if (!hit) {
+            if (!multi) this.selectedVertices = [];
+          } else {
+            const pos = hit.object.position.clone();
+            if (!multi) {
+              this.selectedVertices = [pos];
+            } else {
+              const idx = this.selectedVertices.findIndex((v) => v.distanceTo(pos) < 0.1);
+              if (idx >= 0) this.selectedVertices.splice(idx, 1);
+              else this.selectedVertices.push(pos);
+            }
+            this.onVertexPicked(pos);
+          }
+          this.refreshHighlights();
+          this.onSelectionChange();
+          return;
+        }
+
+        if (this.editSubMode === 'edge') {
+          const lineObjs = this.getEditTargetItems().map((i) => i.edges);
+          const hit = this.vp.raycastObjects(event, lineObjs, false);
+          if (!hit) {
+            if (!multi) this.selectedEdges = [];
+          } else {
+            const bodyId = hit.object.userData.bodyId;
+            const item = this.items.get(bodyId);
+            const g = item.body.tess.edgeData.edgeGroups.find(
+              (eg) => hit.index >= eg.start && hit.index < eg.start + eg.count
+            );
+            if (g) {
+              const entry = { bodyId, edgeId: g.edgeId };
+              if (!multi) {
+                this.selectedEdges = [entry];
+              } else {
+                const idx = this.selectedEdges.findIndex((x) => x.bodyId === bodyId && x.edgeId === g.edgeId);
+                if (idx >= 0) this.selectedEdges.splice(idx, 1);
+                else this.selectedEdges.push(entry);
+              }
+              this.activeBodyId = bodyId;
+              this.selectedBodyIds = new Set([bodyId]);
+            }
+          }
+          this.refreshColors();
+          this.refreshHighlights();
+          this.onSelectionChange();
+          return;
+        }
+
+        if (this.editSubMode === 'face') {
+          const meshes = this.getEditTargetItems().map((i) => i.mesh);
+          const hit = this.vp.raycastObjects(event, meshes, false);
+          if (!hit) {
+            if (!multi) this.selectedFaces = [];
+          } else {
+            const bodyId = hit.object.userData.bodyId;
+            const item = this.items.get(bodyId);
+            const triPos = hit.faceIndex * 3;
+            const g = item.body.tess.meshData.faceGroups.find(
+              (fg) => triPos >= fg.start && triPos < fg.start + fg.count
+            );
+            if (g) {
+              const entry = { bodyId, faceId: g.faceId };
+              if (!multi) {
+                this.selectedFaces = [entry];
+              } else {
+                const idx = this.selectedFaces.findIndex((x) => x.bodyId === bodyId && x.faceId === g.faceId);
+                if (idx >= 0) this.selectedFaces.splice(idx, 1);
+                else this.selectedFaces.push(entry);
+              }
+              this.activeBodyId = bodyId;
+              this.selectedBodyIds = new Set([bodyId]);
+            }
+          }
+          this.refreshColors();
+          this.refreshHighlights();
+          this.onSelectionChange();
+        }
+      }
+
+      selectBodyById(id, multi = false) {
+        if (!multi) {
+          this.selectedBodyIds = new Set([id]);
+          this.activeBodyId = id;
+        } else if (this.selectedBodyIds.has(id)) {
+          this.selectedBodyIds.delete(id);
+          if (this.activeBodyId === id) {
+            this.activeBodyId = [...this.selectedBodyIds][0] || null;
+          }
+        } else {
+          this.selectedBodyIds.add(id);
+          this.activeBodyId = id;
+        }
+        this.refreshColors();
+        this.refreshHighlights();
+        this.syncVertexHandles();
+        this.onSelectionChange();
+      }
+
+      getEditTargetItems() {
+        if (this.activeBodyId && this.items.has(this.activeBodyId)) {
+          return [this.items.get(this.activeBodyId)];
+        }
+        return [...this.items.values()];
+      }
+
+      syncVertexHandles() {
+        while (this.vertexHandles.children.length) {
+          const c = this.vertexHandles.children.pop();
+          c.geometry.dispose();
+          c.material.dispose();
+        }
+        if (this.blenderMode !== 'edit' || this.editSubMode !== 'vertex') return;
+
+        for (const item of this.getEditTargetItems()) {
+          item.mesh.updateMatrixWorld();
+          const { lines } = item.body.tess.edgeData;
+          const seen = new Set();
+          for (let i = 0; i < lines.length; i += 3) {
+            const p = new THREE.Vector3(lines[i], lines[i + 1], lines[i + 2]).applyMatrix4(item.mesh.matrixWorld);
+            const key = `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const dot = new THREE.Mesh(
+              new THREE.SphereGeometry(0.95, 10, 10),
+              new THREE.MeshBasicMaterial({ color: 0xffd54f })
+            );
+            dot.position.copy(p);
+            this.vertexHandles.add(dot);
+          }
+        }
+      }
+
+      refreshColors() {
+        for (const [id, item] of this.items) {
+          const isActive = id === this.activeBodyId && this.selectedBodyIds.has(id);
+          const isSel = this.selectedBodyIds.has(id);
+          const base = item.body.isSurface ? 0xd97706 : 0x4f8ef7;
+          item.mesh.material.color.setHex(isActive ? 0xffa73b : isSel ? 0xc76e1a : base);
+          item.mesh.material.emissive.setHex(isActive ? 0x331c00 : isSel ? 0x1e1000 : 0x000000);
+        }
+      }
+
+      refreshHighlights() {
+        while (this.highlightGroup.children.length) {
+          const c = this.highlightGroup.children.pop();
+          c.geometry.dispose();
+          c.material.dispose();
+        }
+
+        for (const f of this.selectedFaces) {
+          const item = this.items.get(f.bodyId);
+          if (!item) continue;
+          const { vertices, triangles, faceGroups } = item.body.tess.meshData;
+          const g = faceGroups.find((fg) => fg.faceId === f.faceId);
+          if (!g) continue;
+          const pts = [];
+          for (let i = g.start; i < g.start + g.count; i++) {
+            const vi = triangles[i] * 3;
+            pts.push(vertices[vi], vertices[vi + 1], vertices[vi + 2]);
+          }
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+          const mat = new THREE.MeshBasicMaterial({
+            color: 0x4dff9e,
+            transparent: true,
+            opacity: 0.48,
+            side: THREE.DoubleSide,
+            depthTest: false
+          });
+          const hl = new THREE.Mesh(geo, mat);
+          hl.position.copy(item.mesh.position);
+          hl.rotation.copy(item.mesh.rotation);
+          hl.scale.copy(item.mesh.scale);
+          this.highlightGroup.add(hl);
+        }
+
+        for (const e of this.selectedEdges) {
+          const item = this.items.get(e.bodyId);
+          if (!item) continue;
+          const { lines, edgeGroups } = item.body.tess.edgeData;
+          const g = edgeGroups.find((eg) => eg.edgeId === e.edgeId);
+          if (!g) continue;
+          const pts = [];
+          for (let i = g.start; i < g.start + g.count; i++) {
+            const vi = i * 3;
+            pts.push(lines[vi], lines[vi + 1], lines[vi + 2]);
+          }
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+          const mat = new THREE.LineBasicMaterial({ color: 0x4dff9e, depthTest: false });
+          const hl = new THREE.LineSegments(geo, mat);
+          hl.position.copy(item.mesh.position);
+          hl.rotation.copy(item.mesh.rotation);
+          hl.scale.copy(item.mesh.scale);
+          this.highlightGroup.add(hl);
+        }
+
+        for (const v of this.selectedVertices) {
+          const vDot = new THREE.Mesh(
+            new THREE.SphereGeometry(1.45, 12, 12),
+            new THREE.MeshBasicMaterial({ color: 0x4dff9e, depthTest: false })
+          );
+          vDot.position.copy(v);
+          this.highlightGroup.add(vDot);
+        }
+      }
+
+      getActiveMesh() {
+        if (this.activeBodyId && this.items.has(this.activeBodyId)) {
+          return this.items.get(this.activeBodyId).mesh;
+        }
+        return null;
+      }
+
+      getActiveBody() {
+        return this.items.get(this.activeBodyId)?.body || this.getSelectedBodies()[0] || null;
+      }
+
+      getSelectedBodies() {
+        return [...this.selectedBodyIds].map((id) => this.items.get(id)?.body).filter(Boolean);
+      }
+
+      getMeshes() {
+        return [...this.items.values()].map((i) => i.mesh);
+      }
+    }
+
+    class UI {
+      constructor() {
+        this.tabModel = document.getElementById('tabModel');
+        this.tabSurface = document.getElementById('tabSurface');
+        this.tabSketch = document.getElementById('tabSketch');
+        this.ribbonModel = document.getElementById('ribbonModel');
+        this.ribbonSurface = document.getElementById('ribbonSurface');
+        this.ribbonSketch = document.getElementById('ribbonSketch');
+
+        this.blenderMode = document.getElementById('blenderMode');
+        this.editSubModes = document.getElementById('editSubModes');
+        this.btnModeVertex = document.getElementById('btnModeVertex');
+        this.btnModeEdge = document.getElementById('btnModeEdge');
+        this.btnModeFace = document.getElementById('btnModeFace');
+
+        this.planeMode = document.getElementById('planeMode');
+        this.snapInput = document.getElementById('snapInput');
+        this.btnUndo = document.getElementById('btnUndo');
+        this.btnDelete = document.getElementById('btnDelete');
+        this.btnFit = document.getElementById('btnFit');
+
+        this.btnNewSketch = document.getElementById('btnNewSketch');
+        this.btnExtrude = document.getElementById('btnExtrude');
+        this.btnRevolve = document.getElementById('btnRevolve');
+        this.btnHole = document.getElementById('btnHole');
+        this.btnLoft = document.getElementById('btnLoft');
+        this.btnMenuCreate = document.getElementById('btnMenuCreate');
+        this.menuCreate = document.getElementById('menuCreate');
+
+        this.btnFillet = document.getElementById('btnFillet');
+        this.btnChamfer = document.getElementById('btnChamfer');
+        this.btnShell = document.getElementById('btnShell');
+        this.btnPressPull = document.getElementById('btnPressPull');
+        this.btnMenuModify = document.getElementById('btnMenuModify');
+        this.menuModify = document.getElementById('menuModify');
+
+        this.btnMoveCopy = document.getElementById('btnMoveCopy');
+        this.btnMirror = document.getElementById('btnMirror');
+        this.btnPattern = document.getElementById('btnPattern');
+        this.btnOffsetPlane = document.getElementById('btnOffsetPlane');
+        this.btnBoxSelect = document.getElementById('btnBoxSelect');
+        this.btnDemo = document.getElementById('btnDemo');
+
+        this.btnSurfSketch = document.getElementById('btnSurfSketch');
+        this.btnSurfExtrude = document.getElementById('btnSurfExtrude');
+        this.btnSurfLoft = document.getElementById('btnSurfLoft');
+        this.btnSurfThicken = document.getElementById('btnSurfThicken');
+        this.btnExportStl = document.getElementById('btnExportStl');
+        this.btnExportStep = document.getElementById('btnExportStep');
+
+        this.btnToolSelect = document.getElementById('btnToolSelect');
+        this.btnToolRect = document.getElementById('btnToolRect');
+        this.btnToolCircle = document.getElementById('btnToolCircle');
+        this.btnFinishSketch = document.getElementById('btnFinishSketch');
+
+        this.btnGizmoTranslate = document.getElementById('btnGizmoTranslate');
+        this.btnGizmoRotate = document.getElementById('btnGizmoRotate');
+        this.btnGizmoScale = document.getElementById('btnGizmoScale');
+
+        this.posX = document.getElementById('posX');
+        this.posY = document.getElementById('posY');
+        this.posZ = document.getElementById('posZ');
+        this.rotX = document.getElementById('rotX');
+        this.rotY = document.getElementById('rotY');
+        this.rotZ = document.getElementById('rotZ');
+        this.scaleX = document.getElementById('scaleX');
+        this.scaleY = document.getElementById('scaleY');
+        this.scaleZ = document.getElementById('scaleZ');
+
+        this.extrudeDepth = document.getElementById('extrudeDepth');
+        this.extrudeOp = document.getElementById('extrudeOp');
+        this.chamferSize = document.getElementById('chamferSize');
+        this.filletSize = document.getElementById('filletSize');
+        this.shellThickness = document.getElementById('shellThickness');
+        this.primW = document.getElementById('primW');
+        this.primH = document.getElementById('primH');
+        this.offsetPlaneY = document.getElementById('offsetPlaneY');
+
+        this.btnCurveBezier = document.getElementById('btnCurveBezier');
+        this.btnCurvePoly = document.getElementById('btnCurvePoly');
+        this.curveCount = document.getElementById('curveCount');
+        this.curveDegree = document.getElementById('curveDegree');
+        this.curvePointsHost = document.getElementById('curvePointsHost');
+        this.curveT = document.getElementById('curveT');
+        this.curveTVal = document.getElementById('curveTVal');
+        this.curveK = document.getElementById('curveK');
+        this.curveKVal = document.getElementById('curveKVal');
+        this.curveAutoplay = document.getElementById('curveAutoplay');
+        this.curveSpeed = document.getElementById('curveSpeed');
+        this.btnCurveToSketch = document.getElementById('btnCurveToSketch');
+        this.btnCurveLoft = document.getElementById('btnCurveLoft');
+
+        this.planeCount = document.getElementById('planeCount');
+        this.planeList = document.getElementById('planeList');
+        this.sketchCount = document.getElementById('sketchCount');
+        this.sketchList = document.getElementById('sketchList');
+        this.bodyCount = document.getElementById('bodyCount');
+        this.bodyList = document.getElementById('bodyList');
+
+        this.viewport = document.getElementById('viewport');
+        this.selectBox = document.getElementById('selectBox');
+        this.statusText = document.getElementById('statusText');
+        this.selText = document.getElementById('selText');
+        this.coordsText = document.getElementById('coordsText');
+      }
+
+      setActiveTab(tab) {
+        this.tabModel.classList.toggle('active', tab === 'model');
+        this.tabSurface.classList.toggle('active', tab === 'surface');
+        this.tabSketch.classList.toggle('active', tab === 'sketch');
+        this.ribbonModel.classList.toggle('hidden', tab !== 'model');
+        this.ribbonSurface.classList.toggle('hidden', tab !== 'surface');
+        this.ribbonSketch.classList.toggle('hidden', tab !== 'sketch');
+      }
+
+      openDropdown(menuEl, anchorEl) {
+        const wasOpen = menuEl.classList.contains('open');
+        this.closeAllDropdowns();
+        if (wasOpen) return;
+        const rect = anchorEl.getBoundingClientRect();
+        menuEl.style.left = `${rect.left}px`;
+        menuEl.style.top = `${rect.bottom + 4}px`;
+        menuEl.classList.add('open');
+      }
+
+      closeAllDropdowns() {
+        this.menuCreate.classList.remove('open');
+        this.menuModify.classList.remove('open');
+      }
+
+      setStatus(text) { this.statusText.textContent = text; }
+      setCoords(x, z) { this.coordsText.textContent = `X: ${x.toFixed(1)}  Z: ${z.toFixed(1)}`; }
+      setSelInfo(text) { this.selText.textContent = text; }
+      setUndoEnabled(enabled) { this.btnUndo.disabled = !enabled; }
+
+      setBlenderModeUI(mode) {
+        this.blenderMode.value = mode;
+        this.editSubModes.classList.toggle('hidden', mode !== 'edit');
+      }
+
+      setActiveEditSubMode(sub) {
+        this.btnModeVertex.classList.toggle('active', sub === 'vertex');
+        this.btnModeEdge.classList.toggle('active', sub === 'edge');
+        this.btnModeFace.classList.toggle('active', sub === 'face');
+      }
+
+      setBoxSelectActive(active) { this.btnBoxSelect.classList.toggle('active', active); }
+
+      setSelectBoxRect(rect) {
+        if (!rect) {
+          this.selectBox.style.display = 'none';
+          return;
+        }
+        const left = Math.min(rect.x1, rect.x2);
+        const top = Math.min(rect.y1, rect.y2);
+        const width = Math.abs(rect.x2 - rect.x1);
+        const height = Math.abs(rect.y2 - rect.y1);
+        this.selectBox.style.display = 'block';
+        this.selectBox.style.left = `${left}px`;
+        this.selectBox.style.top = `${top}px`;
+        this.selectBox.style.width = `${width}px`;
+        this.selectBox.style.height = `${height}px`;
+      }
+
+      setActiveGizmo(mode) {
+        this.btnGizmoTranslate.classList.toggle('active', mode === 'translate');
+        this.btnGizmoRotate.classList.toggle('active', mode === 'rotate');
+        this.btnGizmoScale.classList.toggle('active', mode === 'scale');
+      }
+
+      setActiveTool(tool) {
+        this.btnToolSelect.classList.toggle('active', !tool);
+        this.btnToolRect.classList.toggle('active', tool === 'rect');
+        this.btnToolCircle.classList.toggle('active', tool === 'circle');
+      }
+
+      setActiveCurveMode(mode) {
+        this.btnCurveBezier.classList.toggle('active', mode === 'BEZIER');
+        this.btnCurvePoly.classList.toggle('active', mode === 'POLY');
+      }
+
+      setTransformFromObject(pos, rot, scale) {
+        this.posX.value = pos[0].toFixed(1);
+        this.posY.value = pos[1].toFixed(1);
+        this.posZ.value = pos[2].toFixed(1);
+        this.rotX.value = THREE.MathUtils.radToDeg(rot[0]).toFixed(1);
+        this.rotY.value = THREE.MathUtils.radToDeg(rot[1]).toFixed(1);
+        this.rotZ.value = THREE.MathUtils.radToDeg(rot[2]).toFixed(1);
+        this.scaleX.value = scale[0].toFixed(2);
+        this.scaleY.value = scale[1].toFixed(2);
+        this.scaleZ.value = scale[2].toFixed(2);
+      }
+
+      clearTransformInputs() {
+        this.setTransformFromObject([0, 0, 0], [0, 0, 0], [1, 1, 1]);
+      }
+
+      setExtrudeDepthValue(d) { this.extrudeDepth.value = d; }
+
+      renderCurvePoints(points, grado) {
+        this.curveDegree.value = grado;
+        this.curvePointsHost.innerHTML = '';
+        points.forEach((p, i) => {
+          const div = document.createElement('div');
+          div.className = 'point-box';
+          div.innerHTML = `
+            <h4>P${i}</h4>
+            <div class="grid3">
+              <div class="num-field"><span>X</span><input type="number" data-pi="${i}" data-axis="x" value="${p.x.toFixed(1)}" step="1" /></div>
+              <div class="num-field"><span>Y</span><input type="number" data-pi="${i}" data-axis="y" value="${p.y.toFixed(1)}" step="1" /></div>
+              <div class="num-field"><span>Z</span><input type="number" data-pi="${i}" data-axis="z" value="${p.z.toFixed(1)}" step="1" /></div>
+            </div>
+          `;
+          this.curvePointsHost.appendChild(div);
+        });
+      }
+
+      syncCurvePointInputs(points) {
+        const inputs = this.curvePointsHost.querySelectorAll('input');
+        inputs.forEach((inp) => {
+          const i = parseInt(inp.dataset.pi);
+          const axis = inp.dataset.axis;
+          if (points[i]) inp.value = points[i][axis].toFixed(1);
+        });
+      }
+
+      setCurveTDisplay(t) {
+        this.curveT.value = t;
+        this.curveTVal.textContent = Number(t).toFixed(2);
+      }
+
+      setCurveKDisplay(k) {
+        this.curveK.value = k;
+        this.curveKVal.textContent = Number(k).toFixed(2);
+      }
+
+      renderPlaneList(planes, activeId) {
+        this.planeCount.textContent = planes.length;
+        this.planeList.innerHTML = '';
+        for (const p of planes) {
+          const div = document.createElement('div');
+          div.className = 'list-item' + (p.id === activeId ? ' active-item' : '');
+          div.dataset.planeId = p.id;
+          div.innerHTML = `${p.name}<small>Altura Y = ${p.frame.origin[1].toFixed(1)} mm</small>`;
+          this.planeList.appendChild(div);
+        }
+      }
+
+      renderSketchList(sketches, selectedIds) {
+        this.sketchCount.textContent = sketches.length;
+        this.sketchList.innerHTML = '';
+        for (const sk of sketches) {
+          const div = document.createElement('div');
+          div.className = 'list-item' + (selectedIds.has(sk.id) ? ' active-item' : '');
+          div.dataset.sketchId = sk.id;
+          const d = sk.data;
+          const desc = d.type === 'rect'
+            ? `${d.w.toFixed(0)}×${d.h.toFixed(0)} mm`
+            : d.type === 'circle'
+              ? `R ${d.r.toFixed(0)} mm`
+              : `${d.points.length} pts`;
+          div.innerHTML = `${sk.name}<small>${desc} · Y=${d.plane.origin[1].toFixed(1)}</small>`;
+          this.sketchList.appendChild(div);
+        }
+      }
+
+      renderBodyList(bodies, selectedIds, activeId) {
+        this.bodyCount.textContent = bodies.length;
+        this.bodyList.innerHTML = '';
+        for (const b of bodies) {
+          const isAct = b.id === activeId && selectedIds.has(b.id);
+          const isSel = selectedIds.has(b.id);
+          const div = document.createElement('div');
+          div.className = 'list-item' + (isAct ? ' active-item' : isSel ? ' selected' : '');
+          div.dataset.bodyId = b.id;
+          div.innerHTML = `${b.name}<small>${b.shape.faces.length} caras · ${b.shape.edges.length} aristas</small>`;
+          this.bodyList.appendChild(div);
+        }
+      }
+    }
+
+    class UIEvents {
+      constructor(ui, canvas, handlers) {
+        this.ui = ui;
+        this.canvas = canvas;
+        this.h = handlers;
+        this.bind();
+      }
+
+      bind() {
+        this.ui.tabModel.addEventListener('click', () => this.h.onTab('model'));
+        this.ui.tabSurface.addEventListener('click', () => this.h.onTab('surface'));
+        this.ui.tabSketch.addEventListener('click', () => this.h.onTab('sketch'));
+
+        this.ui.btnMenuCreate.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.ui.openDropdown(this.ui.menuCreate, this.ui.btnMenuCreate);
+        });
+        this.ui.btnMenuModify.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.ui.openDropdown(this.ui.menuModify, this.ui.btnMenuModify);
+        });
+
+        this.ui.menuCreate.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-cmd]');
+          if (!btn) return;
+          this.ui.closeAllDropdowns();
+          this.h.onCommand(btn.dataset.cmd);
+        });
+        this.ui.menuModify.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-cmd]');
+          if (!btn) return;
+          this.ui.closeAllDropdowns();
+          this.h.onCommand(btn.dataset.cmd);
+        });
+
+        document.addEventListener('click', () => this.ui.closeAllDropdowns());
+
+        this.ui.blenderMode.addEventListener('change', (e) => this.h.onBlenderMode(e.target.value));
+        this.ui.btnModeVertex.addEventListener('click', () => this.h.onEditSubMode('vertex'));
+        this.ui.btnModeEdge.addEventListener('click', () => this.h.onEditSubMode('edge'));
+        this.ui.btnModeFace.addEventListener('click', () => this.h.onEditSubMode('face'));
+
+        this.ui.btnNewSketch.addEventListener('click', () => this.h.onNewSketch());
+        this.ui.btnExtrude.addEventListener('click', () => this.h.onCommand('extrude'));
+        this.ui.btnRevolve.addEventListener('click', () => this.h.onCommand('revolve'));
+        this.ui.btnHole.addEventListener('click', () => this.h.onCommand('hole'));
+        this.ui.btnLoft.addEventListener('click', () => this.h.onCommand('loft'));
+
+        this.ui.btnFillet.addEventListener('click', () => this.h.onCommand('fillet'));
+        this.ui.btnChamfer.addEventListener('click', () => this.h.onCommand('chamfer'));
+        this.ui.btnShell.addEventListener('click', () => this.h.onCommand('shell'));
+        this.ui.btnPressPull.addEventListener('click', () => this.h.onCommand('presspull'));
+
+        this.ui.btnMoveCopy.addEventListener('click', () => this.h.onMoveOrCopy());
+        this.ui.btnMirror.addEventListener('click', () => this.h.onCommand('mirror'));
+        this.ui.btnPattern.addEventListener('click', () => this.h.onCommand('pattern'));
+        this.ui.btnOffsetPlane.addEventListener('click', () => this.h.onOffsetPlane());
+        this.ui.btnBoxSelect.addEventListener('click', () => this.h.onToggleBoxSelect());
+        this.ui.btnDemo.addEventListener('click', () => this.h.onDemo());
+
+        this.ui.btnSurfSketch.addEventListener('click', () => this.h.onNewSketch());
+        this.ui.btnSurfExtrude.addEventListener('click', () => this.h.onCommand('extrude'));
+        this.ui.btnSurfLoft.addEventListener('click', () => this.h.onSurfaceLoft());
+        this.ui.btnSurfThicken.addEventListener('click', () => this.h.onThicken());
+        this.ui.btnExportStl.addEventListener('click', () => this.h.onExport('stl'));
+        this.ui.btnExportStep.addEventListener('click', () => this.h.onExport('step'));
+
+        this.ui.btnToolSelect.addEventListener('click', () => this.h.onSetTool(null));
+        this.ui.btnToolRect.addEventListener('click', () => this.h.onSetTool('rect'));
+        this.ui.btnToolCircle.addEventListener('click', () => this.h.onSetTool('circle'));
+        this.ui.btnFinishSketch.addEventListener('click', () => this.h.onFinishSketch());
+
+        this.ui.btnUndo.addEventListener('click', () => this.h.onUndo());
+        this.ui.btnDelete.addEventListener('click', () => this.h.onDelete());
+        this.ui.btnFit.addEventListener('click', () => this.h.onFit());
+
+        this.ui.btnGizmoTranslate.addEventListener('click', () => this.h.onSetGizmo('translate'));
+        this.ui.btnGizmoRotate.addEventListener('click', () => this.h.onSetGizmo('rotate'));
+        this.ui.btnGizmoScale.addEventListener('click', () => this.h.onSetGizmo('scale'));
+
+        const transformInputs = [
+          this.ui.posX, this.ui.posY, this.ui.posZ,
+          this.ui.rotX, this.ui.rotY, this.ui.rotZ,
+          this.ui.scaleX, this.ui.scaleY, this.ui.scaleZ
+        ];
+        transformInputs.forEach((inp) => {
+          inp.addEventListener('input', () => this.h.onTransformInputs());
+        });
+
+        this.ui.btnCurveBezier.addEventListener('click', () => this.h.onCurveMode('BEZIER'));
+        this.ui.btnCurvePoly.addEventListener('click', () => this.h.onCurveMode('POLY'));
+
+        this.ui.curveCount.addEventListener('change', (e) => {
+          let n = parseInt(e.target.value);
+          if (isNaN(n)) n = 4;
+          n = Math.max(2, Math.min(10, n));
+          e.target.value = n;
+          this.h.onCurveCount(n);
+        });
+
+        this.ui.curvePointsHost.addEventListener('input', (e) => {
+          const inp = e.target.closest('input');
+          if (!inp) return;
+          this.h.onCurvePointInput(parseInt(inp.dataset.pi), inp.dataset.axis, parseFloat(inp.value) || 0);
+        });
+
+        this.ui.curveT.addEventListener('input', (e) => this.h.onCurveT(parseFloat(e.target.value)));
+        this.ui.curveK.addEventListener('input', (e) => this.h.onCurveK(parseFloat(e.target.value)));
+        this.ui.curveAutoplay.addEventListener('change', (e) => this.h.onCurveAutoplay(e.target.checked));
+        this.ui.curveSpeed.addEventListener('input', (e) => this.h.onCurveSpeed(parseFloat(e.target.value) || 0.1));
+        this.ui.btnCurveToSketch.addEventListener('click', () => this.h.onCurveToSketch());
+        this.ui.btnCurveLoft.addEventListener('click', () => this.h.onCommand('sweep'));
+
+        this.ui.planeList.addEventListener('click', (e) => {
+          const item = e.target.closest('[data-plane-id]');
+          if (!item) return;
+          this.h.onSelectPlane(parseInt(item.dataset.planeId));
+        });
+
+        this.ui.sketchList.addEventListener('click', (e) => {
+          const item = e.target.closest('[data-sketch-id]');
+          if (!item) return;
+          this.h.onSelectSketch(parseInt(item.dataset.sketchId), e.shiftKey || e.ctrlKey);
+        });
+
+        this.ui.bodyList.addEventListener('click', (e) => {
+          const item = e.target.closest('[data-body-id]');
+          if (!item) return;
+          this.h.onSelectBody(parseInt(item.dataset.bodyId), e.shiftKey || e.ctrlKey);
+        });
+
+        this.canvas.addEventListener('pointerdown', (e) => this.h.onCanvasDown(e));
+        this.canvas.addEventListener('pointermove', (e) => this.h.onCanvasMove(e));
+        window.addEventListener('pointerup', (e) => this.h.onCanvasUp(e));
+
+        window.addEventListener('keydown', (e) => {
+          if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+          const k = e.key.toLowerCase();
+          if ((e.ctrlKey || e.metaKey) && k === 'z') {
+            e.preventDefault();
+            return this.h.onUndo();
+          }
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            return this.h.onToggleObjectEdit();
+          }
+          if (k === '1') return this.h.onEditSubMode('vertex');
+          if (k === '2') return this.h.onEditSubMode('edge');
+          if (k === '3') return this.h.onEditSubMode('face');
+          if (k === 'b') return this.h.onToggleBoxSelect();
+          if (k === 'a') return this.h.onSelectAll();
+          if (k === 'g') return this.h.onSetGizmo('translate');
+          if (k === 'r') return this.h.onSetGizmo('rotate');
+          if (k === 's') return this.h.onSetGizmo('scale');
+          if (k === 'e') return this.h.onCommand('extrude');
+          if (k === 'h') return this.h.onCommand('hole');
+          if (k === 'x' || k === 'delete' || k === 'backspace') return this.h.onDelete();
+          if (k === 'escape') return this.h.onEscape();
+        });
+      }
+    }
+
+    class App {
+      constructor() {
+        this.ui = new UI();
+        this.kernel = new CadKernel();
+        this.vp = new Viewport(this.ui.viewport);
+        this.curveEditor = new CurveEditor(this.vp);
+        this.sketcher = new Sketcher(
+          this.vp,
+          () => parseFloat(this.ui.snapInput.value) || 0,
+          () => this.resolveDrawFrame()
+        );
+        this.view = new SceneView(this.vp, this.sketcher);
+        this.extrudeHandle = new ExtrudeHandle(this.vp);
+
+        this.planes = [];
+        this.activePlaneId = null;
+        this.sketches = [];
+        this.selectedSketchIds = new Set();
+        this.bodies = [];
+        this.history = [];
+        this.lastTick = performance.now();
+
+        this.boxSelectMode = false;
+        this.boxRect = null;
+        this.downInfo = null;
+
+        this.connectCallbacks();
+        this.bindEvents();
+        this.curveEditor.generatePoints(4);
+        this.curveEditor.setEditable(false);
+        this.start();
+      }
+
+      connectCallbacks() {
+        this.vp.onRenderFrame = () => {
+          const now = performance.now();
+          const delta = (now - this.lastTick) / 1000;
+          this.lastTick = now;
+          this.curveEditor.update(delta);
+        };
+
+        this.sketcher.onStatus = (msg) => this.ui.setStatus(msg);
+        this.sketcher.onCoords = (x, z) => this.ui.setCoords(x, z);
+        this.sketcher.onSketchCreated = (data) => {
+          const rec = this.kernel.createSketchRecord(data);
+          this.sketches.push(rec);
+          this.selectedSketchIds = new Set([rec.id]);
+          this.sketcher.setTool(null);
+          this.ui.setActiveTool(null);
+          this.syncAllVisuals();
+          this.ui.setStatus(`${rec.name} creado. Arrastra la flecha cian o usa Extrude / Revolve / Loft.`);
+        };
+
+        this.extrudeHandle.onDragging = (dist) => {
+          this.ui.setExtrudeDepthValue(dist);
+          this.ui.setStatus(
+            dist < 0
+              ? `Extrusión negativa: ${dist} mm (Cut / Perforar)`
+              : `Extrusión: +${dist} mm`
+          );
+        };
+
+        this.extrudeHandle.onCommit = (dist) => {
+          this.ui.setExtrudeDepthValue(dist);
+          this.extrudeSelectedSketch(dist);
+        };
+
+        this.curveEditor.onPointsChanged = (pts, grado) => this.ui.renderCurvePoints(pts, grado);
+        this.curveEditor.onPointDragged = (pts) => this.ui.syncCurvePointInputs(pts);
+        this.curveEditor.onTimeAuto = (t) => this.ui.setCurveTDisplay(t);
+
+        this.view.onSelectionChange = () => {
+          this.syncGizmoAndHandles();
+          this.updateSelText();
+          this.syncListsOnly();
+        };
+
+        this.view.onTransformChange = (body) => {
+          this.ui.setTransformFromObject(body.transform.position, body.transform.rotation, body.transform.scale);
+        };
+
+        this.view.onSketchPicked = (skId, multi) => {
+          if (skId == null) {
+            this.selectedSketchIds.clear();
+          } else if (!multi) {
+            this.selectedSketchIds = new Set([skId]);
+          } else if (this.selectedSketchIds.has(skId)) {
+            this.selectedSketchIds.delete(skId);
+          } else {
+            this.selectedSketchIds.add(skId);
+          }
+          this.syncAllVisuals();
+          this.updateSelText();
+        };
+
+        this.view.onSketchTransformed = (skId, group) => {
+          const sk = this.sketches.find((s) => s.id === skId);
+          if (!sk) return;
+          this.sketcher.applyGroupToSketchPlane(sk, group);
+          this.extrudeHandle.attachToPlane(sk.data.plane);
+          this.ui.setTransformFromObject(
+            [group.position.x, group.position.y, group.position.z],
+            [group.rotation.x, group.rotation.y, group.rotation.z],
+            [1, 1, 1]
+          );
+        };
+
+        this.view.onVertexPicked = (v) => {
+          this.ui.setStatus(`Vértice: X=${v.x.toFixed(2)}  Y=${v.y.toFixed(2)}  Z=${v.z.toFixed(2)}`);
+        };
+      }
+
+      bindEvents() {
+        this.events = new UIEvents(this.ui, this.vp.renderer.domElement, {
+          onTab: (tab) => {
+            this.ui.setActiveTab(tab);
+            if (tab === 'sketch') this.setBlenderMode('curve');
+            else if (this.view.blenderMode === 'curve') this.setBlenderMode('object');
+          },
+          onNewSketch: () => {
+            this.ui.setActiveTab('sketch');
+            this.setBlenderMode('curve');
+            this.sketcher.setTool('rect');
+            this.ui.setActiveTool('rect');
+            this.syncGizmoAndHandles();
+          },
+          onFinishSketch: () => {
+            this.sketcher.setTool(null);
+            this.ui.setActiveTool(null);
+            this.ui.setActiveTab('model');
+            this.setBlenderMode('object');
+          },
+          onCommand: (cmd) => this.runCommand(cmd),
+          onMoveOrCopy: () => {
+            this.setBlenderMode('object');
+            this.view.setGizmoMode('translate');
+            this.ui.setActiveGizmo('translate');
+          },
+          onOffsetPlane: () => this.createOffsetPlane(),
+          onSurfaceLoft: () => this.loftSelectedSketches(true),
+          onThicken: () => this.thickenSelectedSurface(),
+          onBlenderMode: (m) => this.setBlenderMode(m),
+          onToggleObjectEdit: () => this.setBlenderMode(this.view.blenderMode === 'object' ? 'edit' : 'object'),
+          onEditSubMode: (sub) => {
+            if (this.view.blenderMode !== 'edit') this.setBlenderMode('edit');
+            this.view.setEditSubMode(sub);
+            this.ui.setActiveEditSubMode(sub);
+          },
+          onToggleBoxSelect: () => {
+            if (this.view.blenderMode !== 'object') this.setBlenderMode('object');
+            this.boxSelectMode = !this.boxSelectMode;
+            this.ui.setBoxSelectActive(this.boxSelectMode);
+            this.vp.setOrbitEnabled(!this.boxSelectMode);
+            this.ui.setStatus(this.boxSelectMode ? 'Arrastra un rectángulo para seleccionar varios objetos.' : 'Listo.');
+          },
+          onSelectAll: () => {
+            if (this.view.blenderMode !== 'object') this.setBlenderMode('object');
+            this.view.toggleAllObjects();
+          },
+          onSetGizmo: (gm) => {
+            if (this.view.blenderMode === 'edit') this.setBlenderMode('object');
+            this.view.setGizmoMode(gm);
+            this.ui.setActiveGizmo(gm);
+          },
+          onSetTool: (tool) => {
+            if (this.view.blenderMode !== 'curve') this.setBlenderMode('curve');
+            this.sketcher.setTool(tool);
+            this.ui.setActiveTool(tool);
+            this.syncGizmoAndHandles();
+          },
+          onUndo: () => this.undo(),
+          onDelete: () => this.deleteSelection(),
+          onFit: () => this.vp.fit([...this.view.getMeshes(), ...this.sketcher.getSketchFillMeshes()]),
+          onDemo: () => this.createDemo(),
+          onExport: (fmt) => this.exportModel(fmt),
+          onTransformInputs: () => this.applyTransformInputs(),
+          onCurveMode: (m) => {
+            this.curveEditor.curva.modo = m;
+            this.ui.setActiveCurveMode(m);
+          },
+          onCurveCount: (n) => this.curveEditor.generatePoints(n),
+          onCurvePointInput: (i, axis, val) => this.curveEditor.setPointAxis(i, axis, val),
+          onCurveT: (t) => {
+            this.curveEditor.autoplay = false;
+            this.ui.curveAutoplay.checked = false;
+            this.curveEditor.t = t;
+            this.ui.setCurveTDisplay(t);
+          },
+          onCurveK: (k) => {
+            this.curveEditor.curva.k = k;
+            this.ui.setCurveKDisplay(k);
+          },
+          onCurveAutoplay: (on) => { this.curveEditor.autoplay = on; },
+          onCurveSpeed: (v) => { this.curveEditor.velocidad = v; },
+          onCurveToSketch: () => this.createSketchFromCurve(),
+          onSelectPlane: (id) => {
+            this.activePlaneId = id;
+            this.ui.planeMode.value = 'offset';
+            this.syncAllVisuals();
+          },
+          onSelectSketch: (id, multi) => {
+            if (!multi) {
+              this.selectedSketchIds = new Set([id]);
+              this.view.selectedBodyIds.clear();
+              this.view.activeBodyId = null;
+              this.view.refreshColors();
+            } else if (this.selectedSketchIds.has(id)) {
+              this.selectedSketchIds.delete(id);
+            } else {
+              this.selectedSketchIds.add(id);
+            }
+            this.syncAllVisuals();
+            this.updateSelText();
+          },
+          onSelectBody: (id, multi) => {
+            if (!multi) this.selectedSketchIds.clear();
+            this.view.selectBodyById(id, multi);
+            this.syncAllVisuals();
+          },
+          onCanvasDown: (e) => {
+            if (e.button !== 0) return;
+            if (this.boxSelectMode) {
+              this.boxRect = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY };
+              this.ui.setSelectBoxRect(this.boxRect);
+              return;
+            }
+            if (this.extrudeHandle.hitTest(e) && !this.vp.transform.axis) {
+              const skId = [...this.selectedSketchIds].pop();
+              const sk = this.sketches.find((s) => s.id === skId);
+              if (sk) {
+                this.extrudeHandle.beginDrag(e, sk.data);
+                return;
+              }
+            }
+            if (this.sketcher.tool && this.kernel.ready) {
+              this.sketcher.pointerDown(e);
+              return;
+            }
+            this.downInfo = {
+              x: e.clientX,
+              y: e.clientY,
+              onGizmo: !!this.vp.transform.axis
+            };
+          },
+          onCanvasMove: (e) => {
+            if (this.extrudeHandle.dragging) {
+              this.extrudeHandle.moveDrag(e);
+              return;
+            }
+            if (this.boxSelectMode && this.boxRect) {
+              this.boxRect.x2 = e.clientX;
+              this.boxRect.y2 = e.clientY;
+              this.ui.setSelectBoxRect(this.boxRect);
+              return;
+            }
+            this.sketcher.pointerMove(e);
+          },
+          onCanvasUp: (e) => {
+            if (this.extrudeHandle.dragging) {
+              this.extrudeHandle.endDrag();
+              return;
+            }
+            if (this.boxSelectMode && this.boxRect) {
+              this.view.boxSelectObjects(this.boxRect, e.shiftKey || e.ctrlKey);
+              this.boxRect = null;
+              this.boxSelectMode = false;
+              this.ui.setBoxSelectActive(false);
+              this.ui.setSelectBoxRect(null);
+              this.vp.setOrbitEnabled(true);
+              return;
+            }
+            if (!this.downInfo) return;
+            const d = Math.hypot(e.clientX - this.downInfo.x, e.clientY - this.downInfo.y);
+            const wasGizmo = this.downInfo.onGizmo;
+            this.downInfo = null;
+            if (!wasGizmo && d < 5 && !this.sketcher.tool) {
+              this.view.click(e);
+            }
+          },
+          onEscape: () => {
+            this.ui.closeAllDropdowns();
+            this.boxSelectMode = false;
+            this.boxRect = null;
+            this.ui.setBoxSelectActive(false);
+            this.ui.setSelectBoxRect(null);
+            this.vp.setOrbitEnabled(true);
+            if (this.sketcher.tool) {
+              this.sketcher.setTool(null);
+              this.ui.setActiveTool(null);
+            }
+          }
+        });
+      }
+
+      runCommand(cmd) {
+        if (!this.kernel.ready) return;
+        const [name, arg] = cmd.split(':');
+        if (name === 'extrude') return this.extrudeSelectedSketch();
+        if (name === 'revolve') return this.revolveSelectedSketch();
+        if (name === 'hole') return this.holeFromSelectedSketch();
+        if (name === 'sweep') return this.loftAlongCurve(this.ui.ribbonSurface.classList.contains('hidden') === false);
+        if (name === 'loft') return this.loftSelectedSketches(false);
+        if (name === 'prim') return this.addPrimitive(arg);
+        if (name === 'fillet') return this.runEdgeModifier(true);
+        if (name === 'chamfer') return this.runEdgeModifier(false);
+        if (name === 'shell') return this.runShell();
+        if (name === 'presspull') return this.pressPullSelectedFace();
+        if (name === 'bool') return this.runBoolean(arg);
+        if (name === 'mirror') return this.mirrorSelectedBody();
+        if (name === 'pattern') return this.patternSelectedBody();
+      }
+
+      async start() {
+        try {
+          await this.kernel.init();
+          this.ui.setStatus('Kernel OpenCascade / Replicad listo.');
+          this.createDemo();
+        } catch (err) {
+          console.error(err);
+          this.ui.setStatus('Error cargando kernel: ' + (err?.message || err));
+        }
+      }
+
+      resolveDrawFrame() {
+        const mode = this.ui.planeMode.value;
+        if (mode === 'face' && this.view.selectedFaces.length === 1) {
+          const sel = this.view.selectedFaces[0];
+          const body = this.bodies.find((b) => b.id === sel.bodyId);
+          if (body) {
+            const fp = this.kernel.facePlaneInWorld(body, sel.faceId);
+            if (fp) return fp;
+          }
+        }
+        if (mode === 'offset' && this.activePlaneId) {
+          const pl = this.planes.find((p) => p.id === this.activePlaneId);
+          if (pl) return structuredClone(pl.frame);
+        }
+        return { origin: [0, 0, 0], xDir: [1, 0, 0], yDir: [0, 0, -1], normal: [0, 1, 0] };
+      }
+
+      syncGizmoAndHandles() {
+        const activeMesh = this.view.getActiveMesh();
+        if (this.view.blenderMode === 'object') {
+          if (activeMesh) {
+            this.view.attachGizmoTo(activeMesh);
+            const body = this.view.getActiveBody();
+            this.ui.setTransformFromObject(body.transform.position, body.transform.rotation, body.transform.scale);
+            this.extrudeHandle.hide();
+            return;
+          }
+          if (this.selectedSketchIds.size >= 1) {
+            const lastId = [...this.selectedSketchIds].pop();
+            const group = this.sketcher.getSketchGroup(lastId);
+            const sk = this.sketches.find((s) => s.id === lastId);
+            if (group && sk) {
+              this.view.attachGizmoTo(group);
+              this.extrudeHandle.attachToPlane(sk.data.plane);
+              this.ui.setTransformFromObject(
+                [group.position.x, group.position.y, group.position.z],
+                [group.rotation.x, group.rotation.y, group.rotation.z],
+                [1, 1, 1]
+              );
+              return;
+            }
+          }
+        }
+
+        if (this.view.blenderMode === 'curve' && this.selectedSketchIds.size >= 1) {
+          const lastId = [...this.selectedSketchIds].pop();
+          const group = this.sketcher.getSketchGroup(lastId);
+          const sk = this.sketches.find((s) => s.id === lastId);
+          if (group && sk) {
+            this.view.attachGizmoTo(this.sketcher.tool ? null : group);
+            this.extrudeHandle.attachToPlane(this.sketcher.tool ? null : sk.data.plane);
+            this.ui.setTransformFromObject(
+              [group.position.x, group.position.y, group.position.z],
+              [group.rotation.x, group.rotation.y, group.rotation.z],
+              [1, 1, 1]
+            );
+            return;
+          }
+        }
+
+        this.view.attachGizmoTo(null);
+        this.extrudeHandle.hide();
+        this.ui.clearTransformInputs();
+      }
+
+      syncListsOnly() {
+        this.vp.syncPlanes(this.planes, this.activePlaneId);
+        this.ui.renderPlaneList(this.planes, this.activePlaneId);
+        this.ui.renderSketchList(this.sketches, this.selectedSketchIds);
+        this.ui.renderBodyList(this.bodies, this.view.selectedBodyIds, this.view.activeBodyId);
+      }
+
+      syncAllVisuals() {
+        this.sketcher.syncSketches(this.sketches, this.selectedSketchIds);
+        this.syncListsOnly();
+        this.syncGizmoAndHandles();
+      }
+
+      setBlenderMode(mode) {
+        this.boxSelectMode = false;
+        this.ui.setBoxSelectActive(false);
+        this.ui.setSelectBoxRect(null);
+        this.vp.setOrbitEnabled(true);
+
+        if (mode !== 'curve') {
+          this.sketcher.setTool(null);
+          this.ui.setActiveTool(null);
+        }
+        this.curveEditor.setEditable(mode === 'curve');
+        this.view.setBlenderMode(mode);
+        this.ui.setBlenderModeUI(mode);
+        this.syncGizmoAndHandles();
+      }
+
+      pushHistory() {
+        const snapBodies = this.bodies.map((b) => ({
+          id: b.id,
+          name: b.name,
+          isSurface: b.isSurface,
+          shape: b.shape.clone(),
+          transform: structuredClone(b.transform)
+        }));
+        const snapSketches = structuredClone(this.sketches);
+        const snapPlanes = structuredClone(this.planes);
+        this.history.push({ bodies: snapBodies, sketches: snapSketches, planes: snapPlanes });
+        this.ui.setUndoEnabled(this.history.length > 0);
+      }
+
+      undo() {
+        if (!this.history.length) return;
+        const prev = this.history.pop();
+        this.sketches = prev.sketches;
+        this.planes = prev.planes;
+        this.bodies = prev.bodies.map((b) => ({
+          ...b,
+          tess: this.kernel.tessellate(b.shape)
+        }));
+        this.view.syncBodies(this.bodies);
+        this.syncAllVisuals();
+        this.ui.setUndoEnabled(this.history.length > 0);
+        this.ui.setStatus('Acción deshecha.');
+      }
+
+      commitBodies(nextBodies, msg) {
+        this.pushHistory();
+        this.bodies = nextBodies;
+        this.view.syncBodies(this.bodies);
+        this.syncAllVisuals();
+        this.ui.setStatus(msg);
+      }
+
+      applyTransformInputs() {
+        const pos = [
+          parseFloat(this.ui.posX.value) || 0,
+          parseFloat(this.ui.posY.value) || 0,
+          parseFloat(this.ui.posZ.value) || 0
+        ];
+        const rot = [
+          THREE.MathUtils.degToRad(parseFloat(this.ui.rotX.value) || 0),
+          THREE.MathUtils.degToRad(parseFloat(this.ui.rotY.value) || 0),
+          THREE.MathUtils.degToRad(parseFloat(this.ui.rotZ.value) || 0)
+        ];
+        const scale = [
+          Math.max(0.05, parseFloat(this.ui.scaleX.value) || 1),
+          Math.max(0.05, parseFloat(this.ui.scaleY.value) || 1),
+          Math.max(0.05, parseFloat(this.ui.scaleZ.value) || 1)
+        ];
+
+        const body = this.view.getActiveBody();
+        if (body) {
+          body.transform.position = pos;
+          body.transform.rotation = rot;
+          body.transform.scale = scale;
+          this.view.applyTransformToMesh(body);
+          return;
+        }
+
+        if (this.selectedSketchIds.size >= 1) {
+          const lastId = [...this.selectedSketchIds].pop();
+          const sk = this.sketches.find((s) => s.id === lastId);
+          const group = this.sketcher.getSketchGroup(lastId);
+          if (sk && group) {
+            group.position.set(...pos);
+            group.rotation.set(...rot);
+            this.sketcher.applyGroupToSketchPlane(sk, group);
+            this.extrudeHandle.attachToPlane(sk.data.plane);
+          }
+        }
+      }
+
+      createOffsetPlane() {
+        const y = parseFloat(this.ui.offsetPlaneY.value) || 30;
+        const pl = this.kernel.createPlaneRecord(y);
+        this.planes.push(pl);
+        this.activePlaneId = pl.id;
+        this.ui.planeMode.value = 'offset';
+        this.syncAllVisuals();
+        this.ui.setStatus(`${pl.name} creado en Y = ${y} mm.`);
+      }
+
+      addPrimitive(type) {
+        try {
+          const w = parseFloat(this.ui.primW.value) || 30;
+          const h = parseFloat(this.ui.primH.value) || 25;
+          const body = this.kernel.createPrimitive(type, w, h);
+          this.commitBodies([...this.bodies, body], `${body.name} creado.`);
+          this.setBlenderMode('object');
+          this.view.selectBodyById(body.id);
+        } catch (err) {
+          this.ui.setStatus('Error creando primitiva: ' + (err?.message || err));
+        }
+      }
+
+      extrudeSelectedSketch(forcedDepth = null) {
+        if (!this.kernel.ready) return;
+        const selected = [...this.selectedSketchIds].map((id) => this.sketches.find((s) => s.id === id)).filter(Boolean);
+        const target = selected[selected.length - 1] || this.sketches[this.sketches.length - 1];
+        if (!target) {
+          this.ui.setStatus('Selecciona o dibuja un boceto primero.');
+          return;
+        }
+        try {
+          const depth = forcedDepth !== null ? forcedDepth : (parseFloat(this.ui.extrudeDepth.value) || 20);
+          if (Math.abs(depth) < 0.2) return;
+          const opMode = this.ui.extrudeOp.value;
+          const isCut = opMode === 'cut' || (opMode === 'auto' && depth < 0);
+          const isJoin = opMode === 'join';
+
+          const toolBody = this.kernel.extrudeSketch(target, depth);
+
+          if (isCut && this.bodies.length > 0) {
+            const nextBodies = [];
+            let cutDone = false;
+            for (const b of this.bodies) {
+              try {
+                nextBodies.push(this.kernel.booleanCutMultiple(b, toolBody));
+                cutDone = true;
+              } catch (_) {
+                nextBodies.push(b);
+              }
+            }
+            if (cutDone) {
+              this.selectedSketchIds.clear();
+              this.commitBodies(nextBodies, `Perforación (Cut ${depth} mm) aplicada.`);
+              this.setBlenderMode('object');
+              return;
+            }
+          }
+
+          if (isJoin && this.bodies.length > 0) {
+            const targetBody = this.view.getActiveBody() || this.bodies[this.bodies.length - 1];
+            const fused = this.kernel.booleanFuseMultiple(targetBody, toolBody);
+            const next = this.bodies.map((b) => (b.id === targetBody.id ? fused : b));
+            this.selectedSketchIds.clear();
+            this.commitBodies(next, `Unión (+${depth} mm) aplicada.`);
+            this.setBlenderMode('object');
+            this.view.selectBodyById(fused.id);
+            return;
+          }
+
+          this.selectedSketchIds.clear();
+          this.commitBodies([...this.bodies, toolBody], `${toolBody.name} (${depth} mm) creado.`);
+          this.setBlenderMode('object');
+          this.view.selectBodyById(toolBody.id);
+        } catch (err) {
+          this.ui.setStatus('Error extruyendo: ' + (err?.message || err));
+        }
+      }
+
+      revolveSelectedSketch() {
+        const selected = [...this.selectedSketchIds].map((id) => this.sketches.find((s) => s.id === id)).filter(Boolean);
+        const target = selected[selected.length - 1] || this.sketches[this.sketches.length - 1];
+        if (!target) {
+          this.ui.setStatus('Selecciona un boceto para hacer Revolve.');
+          return;
+        }
+        try {
+          const body = this.kernel.revolveSketch(target);
+          this.selectedSketchIds.clear();
+          this.commitBodies([...this.bodies, body], `${body.name} creado.`);
+          this.setBlenderMode('object');
+          this.view.selectBodyById(body.id);
+        } catch (err) {
+          this.ui.setStatus('Error en Revolve: ' + (err?.message || err));
+        }
+      }
+
+      holeFromSelectedSketch() {
+        const selected = [...this.selectedSketchIds].map((id) => this.sketches.find((s) => s.id === id)).filter(Boolean);
+        const target = selected[selected.length - 1] || this.sketches[this.sketches.length - 1];
+        if (!target || !this.bodies.length) {
+          this.ui.setStatus('Necesitas un cuerpo y un boceto para perforar (Hole).');
+          return;
+        }
+        try {
+          const depth = Math.abs(parseFloat(this.ui.extrudeDepth.value) || 30);
+          const tool = this.kernel.createHoleFromSketch(target, depth);
+          const nextBodies = [];
+          for (const b of this.bodies) {
+            try {
+              nextBodies.push(this.kernel.booleanCutMultiple(b, tool));
+            } catch (_) {
+              nextBodies.push(b);
+            }
+          }
+          this.selectedSketchIds.clear();
+          this.commitBodies(nextBodies, `Hole de ${depth} mm aplicado.`);
+          this.setBlenderMode('object');
+        } catch (err) {
+          this.ui.setStatus('Error en Hole: ' + (err?.message || err));
+        }
+      }
+
+      loftSelectedSketches(asSurface = false) {
+        if (!this.kernel.ready) return;
+        const selected = [...this.selectedSketchIds].map((id) => this.sketches.find((s) => s.id === id)).filter(Boolean);
+        const targets = selected.length >= 2 ? selected : this.sketches.slice(-2);
+        try {
+          const body = this.kernel.loftSketches(targets, asSurface);
+          this.selectedSketchIds.clear();
+          this.commitBodies([...this.bodies, body], asSurface ? 'Surface Loft creado.' : 'Loft creado.');
+          this.setBlenderMode('object');
+          this.view.selectBodyById(body.id);
+        } catch (err) {
+          console.error(err);
+          this.ui.setStatus('Error en Loft: ' + (err?.message || 'revisa que los bocetos estén en distinto plano'));
+        }
+      }
+
+      createSketchFromCurve() {
+        if (!this.kernel.ready) return;
+        try {
+          const pts = [];
+          for (let i = 0; i <= 14; i++) {
+            const p = this.curveEditor.curva.calcular(i / 14);
+            pts.push([p.x, -p.z]);
+          }
+          const frame = this.resolveDrawFrame();
+          const rec = this.kernel.createSketchRecord({
+            type: 'spline',
+            points: pts,
+            plane: frame
+          });
+          this.sketches.push(rec);
+          this.selectedSketchIds = new Set([rec.id]);
+          this.syncAllVisuals();
+          this.ui.setStatus(`Boceto NURBS (${this.curveEditor.curva.modo}) añadido.`);
+        } catch (err) {
+          this.ui.setStatus('Error creando boceto desde curva: ' + (err?.message || err));
+        }
+      }
+
+      loftAlongCurve(asSurface = false) {
+        if (!this.kernel.ready) return;
+        try {
+          const r = Math.abs(parseFloat(this.ui.extrudeDepth.value)) * 0.32 || 7;
+          const body = this.kernel.loftAlongCurve(this.curveEditor.curva, r, 6, asSurface);
+          this.commitBodies([...this.bodies, body], `Sweep sobre curva ${this.curveEditor.curva.modo} creado.`);
+          this.setBlenderMode('object');
+          this.view.selectBodyById(body.id);
+        } catch (err) {
+          this.ui.setStatus('Error en Sweep por curva: ' + (err?.message || err));
+        }
+      }
+
+      runEdgeModifier(isFillet) {
+        const body = this.view.getActiveBody();
+        if (!body) {
+          this.ui.setStatus('Selecciona un cuerpo o sus aristas.');
+          return;
+        }
+        const size = parseFloat(isFillet ? this.ui.filletSize.value : this.ui.chamferSize.value) || 2;
+        const edgeIds = this.view.selectedEdges.filter((e) => e.bodyId === body.id).map((e) => e.edgeId);
+        try {
+          const updated = this.kernel.applyEdgeModifier(body, size, isFillet, edgeIds);
+          const next = this.bodies.map((b) => (b.id === body.id ? updated : b));
+          this.view.selectedEdges = [];
+          this.commitBodies(next, `${isFillet ? 'Fillet' : 'Chaflán'} de ${size} mm aplicado.`);
+          this.view.selectBodyById(updated.id);
+        } catch (err) {
+          this.ui.setStatus('Error en borde: ' + (err?.message || err));
+        }
+      }
+
+      runShell() {
+        const body = this.view.getActiveBody();
+        if (!body) {
+          this.ui.setStatus('Selecciona un cuerpo o una cara.');
+          return;
+        }
+        const thickness = parseFloat(this.ui.shellThickness.value) || 2;
+        const faceIds = this.view.selectedFaces.filter((f) => f.bodyId === body.id).map((f) => f.faceId);
+        try {
+          const updated = this.kernel.applyShell(body, thickness, faceIds);
+          const next = this.bodies.map((b) => (b.id === body.id ? updated : b));
+          this.view.selectedFaces = [];
+          this.commitBodies(next, `Shell de ${thickness} mm aplicado.`);
+          this.view.selectBodyById(updated.id);
+        } catch (err) {
+          this.ui.setStatus('Error en Shell: ' + (err?.message || err));
+        }
+      }
+
+      pressPullSelectedFace() {
+        if (this.view.selectedFaces.length !== 1) {
+          this.ui.setStatus('En Modo Edición (3 Caras), selecciona 1 cara para usar Press Pull.');
+          return;
+        }
+        const sel = this.view.selectedFaces[0];
+        const body = this.bodies.find((b) => b.id === sel.bodyId);
+        if (!body) return;
+        const fp = this.kernel.facePlaneInWorld(body, sel.faceId);
+        if (!fp) return;
+        const depth = parseFloat(this.ui.extrudeDepth.value) || 10;
+        try {
+          const sk = this.kernel.createSketchRecord({ type: 'circle', r: 10, plane: fp });
+          const tool = this.kernel.extrudeSketch(sk, depth);
+          const res = depth < 0
+            ? this.kernel.booleanCutMultiple(body, tool)
+            : this.kernel.booleanFuseMultiple(body, tool);
+          const next = this.bodies.map((b) => (b.id === body.id ? res : b));
+          this.view.selectedFaces = [];
+          this.commitBodies(next, `Press Pull (${depth} mm) aplicado.`);
+          this.setBlenderMode('object');
+          this.view.selectBodyById(res.id);
+        } catch (err) {
+          this.ui.setStatus('Error en Press Pull: ' + (err?.message || err));
+        }
+      }
+
+      thickenSelectedSurface() {
+        const body = this.view.getActiveBody();
+        if (!body) {
+          this.ui.setStatus('Selecciona una superficie primero.');
+          return;
+        }
+        const thickness = parseFloat(this.ui.shellThickness.value) || 2;
+        try {
+          const solid = this.kernel.thickenSurface(body, thickness);
+          const next = this.bodies.map((b) => (b.id === body.id ? solid : b));
+          this.commitBodies(next, `Thicken (${thickness} mm) aplicado.`);
+          this.view.selectBodyById(solid.id);
+        } catch (err) {
+          this.ui.setStatus('Error en Thicken: ' + (err?.message || err));
+        }
+      }
+
+      mirrorSelectedBody() {
+        const body = this.view.getActiveBody();
+        if (!body) {
+          this.ui.setStatus('Selecciona un cuerpo para hacer Mirror.');
+          return;
+        }
+        try {
+          const mirrored = this.kernel.mirrorBody(body);
+          this.commitBodies([...this.bodies, mirrored], `${mirrored.name} creado.`);
+          this.view.selectBodyById(mirrored.id);
+        } catch (err) {
+          this.ui.setStatus('Error en Mirror: ' + (err?.message || err));
+        }
+      }
+
+      patternSelectedBody() {
+        const body = this.view.getActiveBody();
+        if (!body) {
+          this.ui.setStatus('Selecciona un cuerpo para hacer Pattern.');
+          return;
+        }
+        try {
+          const copies = this.kernel.patternBody(body, 3, 45);
+          this.commitBodies([...this.bodies, ...copies], 'Pattern lineal (3 copias) creado.');
+        } catch (err) {
+          this.ui.setStatus('Error en Pattern: ' + (err?.message || err));
+        }
+      }
+
+      runBoolean(mode) {
+        const sel = this.view.getSelectedBodies();
+        if (sel.length < 2) {
+          this.ui.setStatus('En Modo Objeto selecciona 2 cuerpos con Shift+Clic para booleana.');
+          return;
+        }
+        try {
+          const res = this.kernel.booleanOp(sel[0], sel[1], mode);
+          const removeIds = new Set([sel[0].id, sel[1].id]);
+          const next = [...this.bodies.filter((b) => !removeIds.has(b.id)), res];
+          this.commitBodies(next, `Booleana (${mode}) completada.`);
+          this.view.selectBodyById(res.id);
+        } catch (err) {
+          this.ui.setStatus('Error en booleana: ' + (err?.message || err));
+        }
+      }
+
+      deleteSelection() {
+        const selBodies = this.view.getSelectedBodies();
+        if (selBodies.length) {
+          const ids = new Set(selBodies.map((b) => b.id));
+          this.commitBodies(this.bodies.filter((b) => !ids.has(b.id)), 'Cuerpo(s) eliminado(s).');
+          return;
+        }
+        if (this.selectedSketchIds.size) {
+          this.pushHistory();
+          this.sketches = this.sketches.filter((s) => !this.selectedSketchIds.has(s.id));
+          this.selectedSketchIds.clear();
+          this.syncAllVisuals();
+          this.ui.setStatus('Boceto(s) eliminado(s).');
+        }
+      }
+
+      exportModel(format) {
+        if (!this.bodies.length) {
+          this.ui.setStatus('No hay cuerpos que exportar.');
+          return;
+        }
+        const blob = this.kernel.exportBlob(this.bodies, format);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `modelo.${format}`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        this.ui.setStatus(`Exportado modelo.${format}`);
+      }
+
+      createDemo() {
+        if (!this.kernel.ready) return;
+        try {
+          const sk1 = this.kernel.createSketchRecord({
+            type: 'rect',
+            w: 36,
+            h: 28,
+            plane: { origin: [-25, 0, 0], xDir: [1, 0, 0], yDir: [0, 0, -1], normal: [0, 1, 0] }
+          });
+          const sk2 = this.kernel.createSketchRecord({
+            type: 'circle',
+            r: 14,
+            plane: { origin: [25, 0, 0], xDir: [1, 0, 0], yDir: [0, 0, -1], normal: [0, 1, 0] }
+          });
+          const sk3 = this.kernel.createSketchRecord({
+            type: 'circle',
+            r: 8,
+            plane: { origin: [25, 32, 0], xDir: [1, 0, 0], yDir: [0, 0, -1], normal: [0, 1, 0] }
+          });
+
+          this.sketches.push(sk1, sk2, sk3);
+
+          let b1 = this.kernel.extrudeSketch(sk1, 22);
+          b1 = this.kernel.applyEdgeModifier(b1, 3, false);
+          b1.name = 'Rectángulo Chaflán';
+
+          this.selectedSketchIds = new Set([sk2.id, sk3.id]);
+          this.commitBodies([...this.bodies, b1], 'Listo: pulsa Loft para unir los 2 círculos o usa el menú Create.');
+          this.setBlenderMode('object');
+          this.vp.fit([...this.view.getMeshes(), ...this.sketcher.getSketchFillMeshes()]);
+        } catch (err) {
+          console.error(err);
+          this.ui.setStatus('Error en demo: ' + (err?.message || err));
+        }
+      }
+
+      updateSelText() {
+        const parts = [];
+        if (this.view.selectedBodyIds.size) parts.push(`${this.view.selectedBodyIds.size} mesh(es)`);
+        if (this.selectedSketchIds.size) parts.push(`${this.selectedSketchIds.size} boceto(s)`);
+        if (this.view.selectedFaces.length) parts.push(`${this.view.selectedFaces.length} cara(s)`);
+        if (this.view.selectedEdges.length) parts.push(`${this.view.selectedEdges.length} arista(s)`);
+        if (this.view.selectedVertices.length) parts.push(`${this.view.selectedVertices.length} vértice(s)`);
+        this.ui.setSelInfo(parts.length ? 'Sel: ' + parts.join(', ') : '');
+      }
+    }
+
+    window.app = new App();
+  </script>
+</body>
+</html> 
