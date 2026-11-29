@@ -1342,6 +1342,347 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
       }
     }
 
+    class MeshIO {
+  static buildItems(bodies, o) {
+    const basis = new THREE.Matrix4().makeScale(o.scale, o.scale, o.scale);
+    if (o.axis === 'z') basis.premultiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+    return bodies.map((b) => {
+      const m = b.shape.mesh({ tolerance: o.tol, angularTolerance: o.ang });
+      let geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(m.vertices, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(m.normals, 3));
+      geo.setIndex(m.triangles);
+      const local = new THREE.Matrix4().compose(
+        new THREE.Vector3(...b.transform.position),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(...b.transform.rotation)),
+        new THREE.Vector3(...b.transform.scale)
+      );
+      const full = basis.clone().multiply(local);
+      geo.applyMatrix4(full);
+      if (full.determinant() < 0) {
+        const ix = geo.index.array;
+        for (let i = 0; i < ix.length; i += 3) {
+          const t = ix[i + 1];
+          ix[i + 1] = ix[i + 2];
+          ix[i + 2] = t;
+        }
+      }
+      if (o.weld) geo = mergeVertices(geo, 1e-4 * o.scale);
+      return { name: b.name, geo };
+    });
+  }
+
+  static toFbx(items, axis) {
+    const z = axis === 'z';
+    let id = 1000;
+    const objs = [];
+    const conns = [];
+    for (const it of items) {
+      const name = it.name.replace(/[^\w]/g, '_');
+      const pos = it.geo.attributes.position;
+      const nor = it.geo.attributes.normal;
+      const ix = it.geo.index.array;
+      const v = Array.from(pos.array, (x) => +x.toFixed(6));
+      const p = [];
+      const n = [];
+      for (let i = 0; i < ix.length; i += 3) {
+        p.push(ix[i], ix[i + 1], -ix[i + 2] - 1);
+      }
+      for (let i = 0; i < ix.length; i++) {
+        n.push(+nor.getX(ix[i]).toFixed(5), +nor.getY(ix[i]).toFixed(5), +nor.getZ(ix[i]).toFixed(5));
+      }
+      const geoId = id++;
+      const modId = id++;
+      objs.push(
+        `\tGeometry: ${geoId}, "Geometry::${name}", "Mesh" {\n\t\tVertices: *${v.length} {\n\t\t\ta: ${v.join(',')}\n\t\t}\n\t\tPolygonVertexIndex: *${p.length} {\n\t\t\ta: ${p.join(',')}\n\t\t}\n\t\tGeometryVersion: 124\n\t\tLayerElementNormal: 0 {\n\t\t\tVersion: 101\n\t\t\tName: ""\n\t\t\tMappingInformationType: "ByPolygonVertex"\n\t\t\tReferenceInformationType: "Direct"\n\t\t\tNormals: *${n.length} {\n\t\t\t\ta: ${n.join(',')}\n\t\t\t}\n\t\t}\n\t\tLayer: 0 {\n\t\t\tVersion: 100\n\t\t\tLayerElement: {\n\t\t\t\tType: "LayerElementNormal"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t}\n\t}`
+      );
+      objs.push(
+        `\tModel: ${modId}, "Model::${name}", "Mesh" {\n\t\tVersion: 232\n\t\tProperties70:  {\n\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",0,0,0\n\t\t}\n\t\tCulling: "CullingOff"\n\t}`
+      );
+      conns.push(`\tC: "OO",${modId},0`, `\tC: "OO",${geoId},${modId}`);
+    }
+    const up = z ? [2, 1, 1, -1] : [1, 1, 2, 1];
+    return [
+      '; FBX 7.4.0 project file',
+      'FBXHeaderExtension:  {',
+      '\tFBXHeaderVersion: 1003',
+      '\tFBXVersion: 7400',
+      '}',
+      'GlobalSettings:  {',
+      '\tVersion: 1000',
+      '\tProperties70:  {',
+      `\t\tP: "UpAxis", "int", "Integer", "",${up[0]}`,
+      `\t\tP: "UpAxisSign", "int", "Integer", "",${up[1]}`,
+      `\t\tP: "FrontAxis", "int", "Integer", "",${up[2]}`,
+      `\t\tP: "FrontAxisSign", "int", "Integer", "",${up[3]}`,
+      '\t\tP: "CoordAxis", "int", "Integer", "",0',
+      '\t\tP: "CoordAxisSign", "int", "Integer", "",1',
+      '\t\tP: "UnitScaleFactor", "double", "Number", "",1',
+      '\t}',
+      '}',
+      'Definitions:  {',
+      '\tVersion: 100',
+      `\tCount: ${items.length * 2}`,
+      `\tObjectType: "Model" {\n\t\tCount: ${items.length}\n\t}`,
+      `\tObjectType: "Geometry" {\n\t\tCount: ${items.length}\n\t}`,
+      '}',
+      'Objects:  {',
+      objs.join('\n'),
+      '}',
+      'Connections:  {',
+      conns.join('\n'),
+      '}',
+      ''
+    ].join('\n');
+  }
+
+  static async exportBlob(bodies, format, o) {
+    const items = MeshIO.buildItems(bodies, o);
+    const group = new THREE.Group();
+    for (const it of items) {
+      const mesh = new THREE.Mesh(it.geo, new THREE.MeshStandardMaterial({ color: 0x4f8ef7 }));
+      mesh.name = it.name;
+      group.add(mesh);
+    }
+    group.updateMatrixWorld(true);
+    let blob;
+    if (format === 'stl') {
+      blob = new Blob([new STLExporter().parse(group, { binary: true })], { type: 'model/stl' });
+    } else if (format === 'obj') {
+      blob = new Blob([new OBJExporter().parse(group)], { type: 'text/plain' });
+    } else if (format === 'glb') {
+      const buf = await new Promise((res, rej) => new GLTFExporter().parse(group, res, rej, { binary: true }));
+      blob = new Blob([buf], { type: 'model/gltf-binary' });
+    } else if (format === 'fbx') {
+      blob = new Blob([MeshIO.toFbx(items, o.axis)], { type: 'text/plain' });
+    } else {
+      throw new Error('Formato no soportado');
+    }
+    for (const it of items) it.geo.dispose();
+    return blob;
+  }
+
+  static collect(root, o) {
+    root.updateMatrixWorld(true);
+    const pos = [];
+    const idx = [];
+    let off = 0;
+    const v = new THREE.Vector3();
+    const ax = new THREE.Vector3(1, 0, 0);
+    root.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const g = obj.geometry;
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).applyMatrix4(obj.matrixWorld);
+        if (o.axis === 'z') v.applyAxisAngle(ax, -Math.PI / 2);
+        v.multiplyScalar(o.scale);
+        pos.push(v.x, v.y, v.z);
+      }
+      if (g.index) {
+        for (let i = 0; i < g.index.count; i++) idx.push(off + g.index.getX(i));
+      } else {
+        for (let i = 0; i < p.count; i++) idx.push(off + i);
+      }
+      off += p.count;
+    });
+    return { pos, idx };
+  }
+
+  static async readFile(file, o) {
+    const ext = file.name.split('.').pop().toLowerCase();
+    let root;
+    if (ext === 'obj') {
+      root = new OBJLoader().parse(await file.text());
+    } else if (ext === 'glb' || ext === 'gltf') {
+      const data = ext === 'gltf' ? await file.text() : await file.arrayBuffer();
+      const gltf = await new Promise((res, rej) => new GLTFLoader().parse(data, '', res, rej));
+      root = gltf.scene;
+    } else if (ext === 'stl') {
+      root = new THREE.Mesh(new STLLoader().parse(await file.arrayBuffer()));
+    } else {
+      throw new Error('Formato no soportado');
+    }
+    return MeshIO.collect(root, o);
+  }
+
+  static meshToShape(pos, idx, o) {
+    const box = new THREE.Box3();
+    const tmp = new THREE.Vector3();
+    for (let i = 0; i < pos.length; i += 3) box.expandByPoint(tmp.set(pos[i], pos[i + 1], pos[i + 2]));
+    const diag = box.getSize(new THREE.Vector3()).length() || 1;
+    const q = diag * 1e-5;
+
+    const map = new Map();
+    const V = [];
+    const remap = new Int32Array(pos.length / 3);
+    for (let i = 0; i < remap.length; i++) {
+      const x = pos[i * 3];
+      const y = pos[i * 3 + 1];
+      const z = pos[i * 3 + 2];
+      const key = `${Math.round(x / q)},${Math.round(y / q)},${Math.round(z / q)}`;
+      let id = map.get(key);
+      if (id === undefined) {
+        id = V.length;
+        map.set(key, id);
+        V.push([x, y, z]);
+      }
+      remap[i] = id;
+    }
+
+    const T = [];
+    const N = [];
+    for (let i = 0; i < idx.length; i += 3) {
+      const a = remap[idx[i]];
+      const b = remap[idx[i + 1]];
+      const c = remap[idx[i + 2]];
+      if (a === b || b === c || a === c) continue;
+      const A = V[a];
+      const B = V[b];
+      const C = V[c];
+      const ux = B[0] - A[0];
+      const uy = B[1] - A[1];
+      const uz = B[2] - A[2];
+      const wx = C[0] - A[0];
+      const wy = C[1] - A[1];
+      const wz = C[2] - A[2];
+      const nx = uy * wz - uz * wy;
+      const ny = uz * wx - ux * wz;
+      const nz = ux * wy - uy * wx;
+      const l = Math.hypot(nx, ny, nz);
+      if (l < 1e-12) continue;
+      T.push([a, b, c]);
+      N.push([nx / l, ny / l, nz / l]);
+    }
+    if (!T.length) throw new Error('La malla no tiene triángulos válidos');
+
+    const ek = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
+    const edgeMap = new Map();
+    T.forEach((t, i) => {
+      for (let k = 0; k < 3; k++) {
+        const key = ek(t[k], t[(k + 1) % 3]);
+        let l = edgeMap.get(key);
+        if (!l) {
+          l = [];
+          edgeMap.set(key, l);
+        }
+        l.push(i);
+      }
+    });
+
+    const cosT = Math.cos(THREE.MathUtils.degToRad(o.angle));
+    const ptol = Math.max(diag * 1e-4, 1e-6);
+    const gid = new Int32Array(T.length).fill(-1);
+    const regions = [];
+    for (let s = 0; s < T.length; s++) {
+      if (gid[s] >= 0) continue;
+      const sn = N[s];
+      const p0 = V[T[s][0]];
+      const d = sn[0] * p0[0] + sn[1] * p0[1] + sn[2] * p0[2];
+      const tris = [s];
+      gid[s] = s;
+      const stack = [s];
+      while (stack.length) {
+        const t = stack.pop();
+        const tv = T[t];
+        for (let k = 0; k < 3; k++) {
+          for (const nb of edgeMap.get(ek(tv[k], tv[(k + 1) % 3]))) {
+            if (gid[nb] >= 0) continue;
+            const nn = N[nb];
+            if (nn[0] * sn[0] + nn[1] * sn[1] + nn[2] * sn[2] < cosT) continue;
+            let ok = true;
+            for (const vi of T[nb]) {
+              const v = V[vi];
+              if (Math.abs(sn[0] * v[0] + sn[1] * v[1] + sn[2] * v[2] - d) > ptol) {
+                ok = false;
+                break;
+              }
+            }
+            if (!ok) continue;
+            gid[nb] = s;
+            tris.push(nb);
+            stack.push(nb);
+          }
+        }
+      }
+      regions.push({ tris, n: sn });
+    }
+
+    const mkWire = (loop) =>
+      replicad.assembleWire(
+        loop.map((vi, i) => replicad.makeLine(V[vi], V[loop[(i + 1) % loop.length]]))
+      );
+
+    const faces = [];
+    for (const r of regions) {
+      const half = new Set();
+      for (const t of r.tris) {
+        const tv = T[t];
+        for (let k = 0; k < 3; k++) half.add(`${tv[k]}_${tv[(k + 1) % 3]}`);
+      }
+      const boundary = [];
+      const out = new Map();
+      for (const t of r.tris) {
+        const tv = T[t];
+        for (let k = 0; k < 3; k++) {
+          const a = tv[k];
+          const b = tv[(k + 1) % 3];
+          if (half.has(`${b}_${a}`)) continue;
+          boundary.push([a, b]);
+          if (!out.has(a)) out.set(a, []);
+          out.get(a).push(b);
+        }
+      }
+      const used = new Set();
+      const loops = [];
+      for (const [a0, b0] of boundary) {
+        if (used.has(`${a0}_${b0}`)) continue;
+        used.add(`${a0}_${b0}`);
+        const loop = [a0];
+        let cur = b0;
+        let guard = 0;
+        while (cur !== a0 && guard++ < boundary.length + 2) {
+          loop.push(cur);
+          let nx = -1;
+          for (const c of out.get(cur) || []) {
+            if (!used.has(`${cur}_${c}`)) {
+              nx = c;
+              break;
+            }
+          }
+          if (nx < 0) break;
+          used.add(`${cur}_${nx}`);
+          cur = nx;
+        }
+        if (cur === a0 && loop.length >= 3) loops.push(loop);
+      }
+      if (!loops.length) continue;
+      const area = (loop) => {
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        for (let i = 0; i < loop.length; i++) {
+          const a = V[loop[i]];
+          const b = V[loop[(i + 1) % loop.length]];
+          sx += a[1] * b[2] - a[2] * b[1];
+          sy += a[2] * b[0] - a[0] * b[2];
+          sz += a[0] * b[1] - a[1] * b[0];
+        }
+        return Math.abs(sx * r.n[0] + sy * r.n[1] + sz * r.n[2]);
+      };
+      loops.sort((p, q2) => area(q2) - area(p));
+      try {
+        faces.push(replicad.makeFace(mkWire(loops[0]), loops.slice(1).map(mkWire)));
+      } catch (_) {
+        faces.push(replicad.makeFace(mkWire(loops[0])));
+      }
+    }
+    if (!faces.length) throw new Error('No se pudieron construir caras');
+    if (typeof replicad.makeSolid !== 'function') throw new Error('replicad.makeSolid no disponible en esta versión');
+    return replicad.makeSolid(faces);
+  }
+}
+
     class Viewport {
       constructor(container) {
         this.container = container;
@@ -2639,6 +2980,21 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
         this.statusText = document.getElementById('statusText');
         this.selText = document.getElementById('selText');
         this.coordsText = document.getElementById('coordsText');
+
+                this.btnExportObj = document.getElementById('btnExportObj');
+        this.btnExportGlb = document.getElementById('btnExportGlb');
+        this.btnExportFbx = document.getElementById('btnExportFbx');
+        this.btnImport = document.getElementById('btnImport');
+        this.fileImport = document.getElementById('fileImport');
+        this.expTol = document.getElementById('expTol');
+        this.expAng = document.getElementById('expAng');
+        this.expScale = document.getElementById('expScale');
+        this.expAxis = document.getElementById('expAxis');
+        this.expScope = document.getElementById('expScope');
+        this.expWeld = document.getElementById('expWeld');
+        this.impScale = document.getElementById('impScale');
+        this.impAxis = document.getElementById('impAxis');
+        this.impAngle = document.getElementById('impAngle');
       }
 
       setActiveTab(tab) {
@@ -2896,6 +3252,16 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
         this.ui.btnGizmoRotate.addEventListener('click', () => this.h.onSetGizmo('rotate'));
         this.ui.btnGizmoScale.addEventListener('click', () => this.h.onSetGizmo('scale'));
 
+                this.ui.btnExportObj.addEventListener('click', () => this.h.onExport('obj'));
+        this.ui.btnExportGlb.addEventListener('click', () => this.h.onExport('glb'));
+        this.ui.btnExportFbx.addEventListener('click', () => this.h.onExport('fbx'));
+        this.ui.btnImport.addEventListener('click', () => this.ui.fileImport.click());
+        this.ui.fileImport.addEventListener('change', (e) => {
+          const f = e.target.files[0];
+          e.target.value = '';
+          if (f) this.h.onImport(f);
+        });
+
         const transformInputs = [
           this.ui.posX, this.ui.posY, this.ui.posZ,
           this.ui.rotX, this.ui.rotY, this.ui.rotZ,
@@ -3097,6 +3463,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
             if (tab === 'sketch') this.setBlenderMode('curve');
             else if (this.view.blenderMode === 'curve') this.setBlenderMode('object');
           },
+           onImport: (f) => this.importFile(f),
           onNewSketch: () => {
             this.ui.setActiveTab('sketch');
             this.setBlenderMode('curve');
@@ -3790,18 +4157,66 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
         }
       }
 
-      exportModel(format) {
-        if (!this.bodies.length) {
+            readExportOptions() {
+        return {
+          tol: Math.max(0.001, parseFloat(this.ui.expTol.value) || 0.05),
+          ang: Math.max(0.02, parseFloat(this.ui.expAng.value) || 0.3),
+          scale: Math.max(1e-6, parseFloat(this.ui.expScale.value) || 1),
+          axis: this.ui.expAxis.value,
+          weld: this.ui.expWeld.checked
+        };
+      }
+
+      async exportModel(format) {
+        const selected = this.view.getSelectedBodies();
+        const bodies = this.ui.expScope.value === 'sel' && selected.length ? selected : this.bodies;
+        if (!bodies.length) {
           this.ui.setStatus('No hay cuerpos que exportar.');
           return;
         }
-        const blob = this.kernel.exportBlob(this.bodies, format);
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `modelo.${format}`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-        this.ui.setStatus(`Exportado modelo.${format}`);
+        try {
+          this.ui.setStatus(`Exportando ${format.toUpperCase()}...`);
+          await new Promise((r) => setTimeout(r, 20));
+          const blob = format === 'step'
+            ? this.kernel.exportBlob(bodies, 'step')
+            : await MeshIO.exportBlob(bodies, format, this.readExportOptions());
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `modelo.${format}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+          this.ui.setStatus(`Exportado modelo.${format}`);
+        } catch (err) {
+          console.error(err);
+          this.ui.setStatus('Error exportando: ' + (err?.message || err));
+        }
+      }
+
+      async importFile(file) {
+        if (!this.kernel.ready) return;
+        try {
+          this.ui.setStatus(`Importando ${file.name}...`);
+          await new Promise((r) => setTimeout(r, 20));
+          const o = {
+            scale: Math.max(1e-6, parseFloat(this.ui.impScale.value) || 1),
+            axis: this.ui.impAxis.value,
+            angle: Math.max(0, parseFloat(this.ui.impAngle.value) || 0)
+          };
+          const { pos, idx } = await MeshIO.readFile(file, o);
+          if (idx.length / 3 > 20000) {
+            this.ui.setStatus(`Malla de ${Math.round(idx.length / 3)} triángulos, puede tardar...`);
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          const shape = MeshIO.meshToShape(pos, idx, o);
+          const body = this.kernel.createBodyRecord(shape, file.name.replace(/\.[^.]+$/, ''));
+          this.commitBodies([...this.bodies, body], `${body.name} importado: ${shape.faces.length} caras, ${shape.edges.length} aristas.`);
+          this.setBlenderMode('object');
+          this.view.selectBodyById(body.id);
+          this.vp.fit([...this.view.getMeshes(), ...this.sketcher.getSketchFillMeshes()]);
+        } catch (err) {
+          console.error(err);
+          this.ui.setStatus('Error importando: ' + (err?.message || err));
+        }
       }
 
       createDemo() {
