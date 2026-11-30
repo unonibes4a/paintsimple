@@ -1,1292 +1,1973 @@
 bl_info = {
-    "name": "X-Loft Profiles & Rails",
-    "author": "Custom Addon",
-    "version": (2, 2, 0),
-    "blender": (3, 0, 0),
-    "location": "View3D > Sidebar (N) > X-Loft",
-    "description": "Multi-profile and multi-rail Loft surface generator (Mesh & Curve, open/closed/mixed)",
-    "category": "Mesh",
+    "name": "Coons Auto Multi-Equation + Loft/Rails (Giovanni)",
+    "author": "Giovanni Rodríguez Díaz / Assistant",
+    "version": (5, 4),
+    "blender": (4, 0, 0),
+    "location": "View3D > Sidebar > Coons Auto",
+    "description": "2 to N-sided Coons/Solver patches, Advanced Loft with rails, line simplify/subdivide, mesh repair, and NURBS Path generator.",
+    "category": "Add Mesh",
 }
 
-import json
 import math
-from collections import deque
 import bpy
 import bmesh
 from mathutils import Vector
-from mathutils.geometry import interpolate_bezier
+from collections import defaultdict
+from itertools import permutations, product
+
+try:
+    import numpy as np
+    NUMPY_OK = True
+except ImportError:
+    NUMPY_OK = False
+
+COONS_STORED_PATH_POINTS = []
 
 
 # ==============================================================================
-# Geometry & Curve Extraction Helpers
+# CONTROL POINT EXTRACTION (OPEN AND CLOSED)
 # ==============================================================================
+def ordenar_cadena(verts, edges):
+    adj = defaultdict(list)
+    for a, b in edges:
+        adj[a].append(b)
+        adj[b].append(a)
 
-def find_edge_components(edges):
-    """Splits a list of edges into connected components."""
-    edge_set = set(edges)
-    visited = set()
-    components = []
+    if not adj:
+        return verts, False
 
-    for start_edge in edges:
-        if start_edge in visited:
-            continue
-        comp = []
-        queue = deque([start_edge])
-        visited.add(start_edge)
+    extremos = [v for v in adj if len(adj[v]) == 1]
+    inicio = extremos[0] if extremos else next(iter(adj))
 
-        while queue:
-            edge = queue.popleft()
-            comp.append(edge)
-            for v in edge.verts:
-                for adj_e in v.link_edges:
-                    if adj_e in edge_set and adj_e not in visited:
-                        visited.add(adj_e)
-                        queue.append(adj_e)
-        components.append(comp)
-
-    return components
-
-
-def order_chain(edges):
-    """Orders vertices along a single open or closed edge chain."""
-    adj = {}
-    for e in edges:
-        v0, v1 = e.verts
-        adj.setdefault(v0, []).append(v1)
-        adj.setdefault(v1, []).append(v0)
-
-    for neighbors in adj.values():
-        if len(neighbors) > 2:
-            return None, False
-
-    endpoints = [v for v, neighbors in adj.items() if len(neighbors) == 1]
-
-    if len(endpoints) == 2:
-        is_closed = False
-        start = endpoints[0]
-    elif len(endpoints) == 0 and len(adj) >= 3:
-        is_closed = True
-        start = next(iter(adj.keys()))
-    else:
-        return None, False
-
-    ordered = [start]
-    prev = None
-    curr = start
+    visitados = {inicio}
+    orden = [inicio]
+    actual = inicio
 
     while True:
-        neighbors = adj[curr]
-        next_v = None
-        for n in neighbors:
-            if n != prev:
-                next_v = n
-                break
-        if next_v is None or (is_closed and next_v == start):
+        candidatos = [n for n in adj[actual] if n not in visitados]
+        if not candidatos:
             break
-        ordered.append(next_v)
-        prev = curr
-        curr = next_v
+        siguiente = min(candidatos, key=lambda n: (verts[n] - verts[actual]).length)
+        orden.append(siguiente)
+        visitados.add(siguiente)
+        actual = siguiente
 
-    return ordered, is_closed
-
-
-def extract_chains_from_mesh_bm(bm, obj, edges):
-    """Extracts ordered chains from a Mesh BMesh."""
-    comps = find_edge_components(edges)
-    chains = []
-    active_elem = bm.select_history.active if hasattr(bm, "select_history") else None
-
-    for comp in comps:
-        verts, is_closed = order_chain(comp)
-        if verts is None:
-            return None, "Edge chain cannot have branches."
-
-        is_active_comp = False
-        if active_elem is not None:
-            if isinstance(active_elem, bmesh.types.BMVert) and active_elem in verts:
-                is_active_comp = True
-            elif isinstance(active_elem, bmesh.types.BMEdge) and active_elem in comp:
-                is_active_comp = True
-
-        coords = [obj.matrix_world @ v.co for v in verts]
-        indices = [v.index for v in verts]
-        chains.append({
-            'coords': coords,
-            'is_closed': is_closed,
-            'obj_name': obj.name,
-            'obj_type': 'MESH',
-            'indices': indices,
-            'spline_index': 0,
-            'is_active': is_active_comp,
-        })
-
-    if len(chains) == 2:
-        if chains[0]['is_active'] and not chains[1]['is_active']:
-            chains = [chains[1], chains[0]]
-
-    return chains, None
+    es_cerrada = (len(orden) >= 3) and (orden[0] in adj[orden[-1]])
+    return [verts[i] for i in orden], es_cerrada
 
 
-def extract_chains_from_curve_obj(context, obj, selected_only=False):
-    """Extracts ordered world-space chains from a CURVE object."""
-    data = obj.data
-    selected_spline_indices = None
+def obtener_puntos_reales(obj):
+    mat = obj.matrix_world
+    puntos = []
+    es_cerrada = False
 
-    if selected_only:
-        selected_spline_indices = set()
-        for s_idx, sp in enumerate(data.splines):
-            if sp.type == 'BEZIER':
-                if any(
-                    bp.select_control_point or bp.select_left_handle or bp.select_right_handle
-                    for bp in sp.bezier_points
-                ):
-                    selected_spline_indices.add(s_idx)
+    if obj.type == 'CURVE':
+        for spline in obj.data.splines:
+            es_cerrada = bool(spline.use_cyclic_u)
+            if spline.type == 'BEZIER':
+                puntos = [mat @ p.co for p in spline.bezier_points]
             else:
-                if any(pt.select for pt in sp.points):
-                    selected_spline_indices.add(s_idx)
-        if not selected_spline_indices:
-            return None, "No selected spline points in Curve."
+                puntos = [mat @ p.co.to_3d() for p in spline.points]
+            break
 
-    if data.bevel_depth == 0.0 and data.extrude == 0.0 and selected_spline_indices is None:
-        depsgraph = context.evaluated_depsgraph_get()
-        eval_obj = obj.evaluated_get(depsgraph)
-        temp_mesh = eval_obj.to_mesh()
-        if temp_mesh is not None:
+    elif obj.type == 'MESH':
+        if len(obj.data.polygons) > 0:
             bm = bmesh.new()
-            bm.from_mesh(temp_mesh)
-            eval_obj.to_mesh_clear()
-
-            edges = [e for e in bm.edges if e.is_boundary] if len(bm.faces) > 0 else list(bm.edges)
-            if edges:
-                comps = find_edge_components(edges)
-                chains = []
-                for s_idx, comp in enumerate(comps):
-                    verts, is_closed = order_chain(comp)
-                    if verts is None:
-                        bm.free()
-                        return None, "Curve chain cannot have branches."
-                    coords = [obj.matrix_world @ v.co for v in verts]
-                    chains.append({
-                        'coords': coords,
-                        'is_closed': is_closed,
-                        'obj_name': obj.name,
-                        'obj_type': 'CURVE',
-                        'indices': [],
-                        'spline_index': s_idx,
-                        'is_active': False,
-                    })
-                bm.free()
-                return chains, None
+            bm.from_mesh(obj.data)
+            bm.verts.ensure_lookup_table()
+            verts = [mat @ v.co for v in bm.verts]
+            edges = [(e.verts[0].index, e.verts[1].index) for e in bm.edges if len(e.link_faces) == 1]
+            if not edges:
+                edges = [(e.verts[0].index, e.verts[1].index) for e in bm.edges]
             bm.free()
-
-    chains = []
-    for s_idx, sp in enumerate(data.splines):
-        if selected_spline_indices is not None and s_idx not in selected_spline_indices:
-            continue
-        is_closed = sp.use_cyclic_u
-        if sp.type == 'BEZIER':
-            bps = sp.bezier_points
-            n_bp = len(bps)
-            if n_bp < 2:
-                continue
-            res = max(1, sp.resolution_u)
-            pts_local = []
-            seg_count = n_bp if is_closed else n_bp - 1
-            for i in range(seg_count):
-                bp0 = bps[i]
-                bp1 = bps[(i + 1) % n_bp]
-                seg_pts = interpolate_bezier(bp0.co, bp0.handle_right, bp1.handle_left, bp1.co, res + 1)
-                if i < seg_count - 1 or is_closed:
-                    pts_local.extend(seg_pts[:-1])
-                else:
-                    pts_local.extend(seg_pts)
-            coords = [obj.matrix_world @ p for p in pts_local]
         else:
-            if len(sp.points) < 2:
-                continue
-            coords = [obj.matrix_world @ p.co.xyz for p in sp.points]
+            verts = [mat @ v.co for v in obj.data.vertices]
+            edges = [tuple(e.vertices) for e in obj.data.edges]
 
-        chains.append({
-            'coords': coords,
-            'is_closed': is_closed,
-            'obj_name': obj.name,
-            'obj_type': 'CURVE',
-            'indices': [],
-            'spline_index': s_idx,
-            'is_active': False,
-        })
-
-    if not chains:
-        return None, "No valid splines found in Curve."
-    return chains, None
-
-
-def extract_chains_from_selection(context):
-    """
-    Extracts 1 or 2 ordered chains from current selection.
-    When 2 objects are selected: non-active object is 1st, active object is 2nd.
-    """
-    if context.mode == 'EDIT_MESH':
-        active = context.active_object
-        objs = [o for o in context.objects_in_mode if o.type == 'MESH']
-
-        if len(objs) == 2 and active in objs:
-            other = [o for o in objs if o != active][0]
-            ordered_objs = [other, active]
+        if edges:
+            puntos, es_cerrada = ordenar_cadena(verts, edges)
         else:
-            ordered_objs = objs
+            puntos = verts
 
-        all_chains = []
-        for obj in ordered_objs:
-            bm = bmesh.from_edit_mesh(obj.data)
-            sel_edges = [e for e in bm.edges if e.select]
-            if not sel_edges:
-                continue
-            chains, err = extract_chains_from_mesh_bm(bm, obj, sel_edges)
-            if err:
-                return None, err
-            all_chains.extend(chains)
+    if not puntos or len(puntos) < 2:
+        raise ValueError(f"Object '{obj.name}' does not have enough points (minimum 2).")
 
-        if not all_chains:
-            return None, "Select 1 or 2 continuous edge chains in Edit Mode."
-        if len(all_chains) > 2:
-            return None, f"Select at most 2 chains at once (found {len(all_chains)})."
-        return all_chains, None
+    return puntos, es_cerrada
 
-    if context.mode == 'EDIT_CURVE':
-        active = context.active_object
-        objs = [o for o in context.objects_in_mode if o.type == 'CURVE']
 
-        if len(objs) == 2 and active in objs:
-            other = [o for o in objs if o != active][0]
-            ordered_objs = [other, active]
+def limitar_puntos(puntos, max_pts):
+    if len(puntos) > max_pts:
+        if NUMPY_OK:
+            indices = np.linspace(0, len(puntos) - 1, max_pts, dtype=int)
         else:
-            ordered_objs = objs
-
-        all_chains = []
-        for obj in ordered_objs:
-            chains, err = extract_chains_from_curve_obj(context, obj, selected_only=True)
-            if err:
-                continue
-            all_chains.extend(chains)
-
-        if not all_chains:
-            return None, "Select 1 or 2 splines in Edit Mode."
-        if len(all_chains) > 2:
-            return None, f"Select at most 2 splines at once (found {len(all_chains)})."
-        return all_chains, None
-
-    if context.mode == 'OBJECT':
-        active = context.active_object
-        valid_objs = [o for o in context.selected_objects if o.type in {'MESH', 'CURVE'}]
-
-        if not valid_objs:
-            return None, "Select 1 or 2 Mesh/Curve objects."
-        if len(valid_objs) > 2:
-            return None, "Select 1 or 2 Mesh/Curve objects at a time (non-active = 1st, active = 2nd)."
-
-        if len(valid_objs) == 2 and active in valid_objs:
-            other = [o for o in valid_objs if o != active][0]
-            ordered_objs = [other, active]
-        else:
-            ordered_objs = valid_objs
-
-        all_chains = []
-        for obj in ordered_objs:
-            if obj.type == 'MESH':
-                bm = bmesh.new()
-                bm.from_mesh(obj.data)
-                edges = [e for e in bm.edges if e.is_boundary] if len(bm.faces) > 0 else list(bm.edges)
-                if not edges:
-                    bm.free()
-                    return None, f"Mesh '{obj.name}' has no valid edges."
-                chains, err = extract_chains_from_mesh_bm(bm, obj, edges)
-                bm.free()
-                if err:
-                    return None, err
-                all_chains.extend(chains)
-            elif obj.type == 'CURVE':
-                chains, err = extract_chains_from_curve_obj(context, obj, selected_only=False)
-                if err:
-                    return None, err
-                all_chains.extend(chains)
-
-        if not all_chains:
-            return None, "No valid edge chains or curves found."
-        if len(all_chains) > 2:
-            return None, f"Too many separate chains found ({len(all_chains)}). Max 2 at once."
-        return all_chains, None
-
-    return None, "Switch to Object Mode or Edit Mode."
-
-
-def get_item_world_coords(context, item):
-    """Returns live world coordinates if source object still matches, else saved snapshot."""
-    obj = bpy.data.objects.get(item.obj_name)
-    if obj is not None:
-        if obj.type == 'MESH' and item.obj_type == 'MESH' and item.vert_indices_str:
-            try:
-                indices = [int(x) for x in item.vert_indices_str.split(",") if x]
-                mesh_verts = obj.data.vertices
-                if indices and max(indices) < len(mesh_verts):
-                    return [obj.matrix_world @ mesh_verts[idx].co for idx in indices]
-            except Exception:
-                pass
-        elif obj.type == 'CURVE' and item.obj_type == 'CURVE':
-            chains, err = extract_chains_from_curve_obj(context, obj, selected_only=False)
-            if not err and chains and 0 <= item.spline_index < len(chains):
-                return chains[item.spline_index]['coords']
-
-    raw = json.loads(item.coords_json)
-    return [Vector(c) for c in raw]
+            indices = [round(i * (len(puntos) - 1) / (max_pts - 1)) for i in range(max_pts)]
+        return [puntos[i] for i in indices]
+    return puntos
 
 
 # ==============================================================================
-# Math Helpers
+# BOUNDARY CURVE EQUATIONS
 # ==============================================================================
+def interpolar_polinomico_exacto(puntos, target_n, grado=4):
+    N = len(puntos)
+    if N == 0:
+        return []
+    if N == 1:
+        return [puntos[0].copy() for _ in range(target_n)]
 
-def compute_arc_params_pts(pts, is_closed=False):
-    """Computes normalized [0..1] arc-length parameters for a list of Vectors."""
-    work = list(pts) + ([pts[0]] if is_closed else [])
-    lengths = [0.0]
-    total = 0.0
-    for i in range(len(work) - 1):
-        total += (work[i + 1] - work[i]).length
-        lengths.append(total)
+    d_eff = min(max(1, grado), N - 1)
+    if not NUMPY_OK or N == 2 or d_eff == 1:
+        return [puntos[0].lerp(puntos[-1], i / (target_n - 1)) for i in range(target_n)]
 
+    coords = np.array([[p.x, p.y, p.z] for p in puntos], dtype=float)
+    p0, p1 = coords[0], coords[-1]
+
+    t_in = np.linspace(0.0, 1.0, N)
+    t_mid = t_in[1:-1]
+
+    l_mid = (1.0 - t_mid)[:, None] * p0 + t_mid[:, None] * p1
+    res_mid = coords[1:-1] - l_mid
+
+    A = (t_mid * (1.0 - t_mid))[:, None] * np.vander(t_mid, d_eff - 1, increasing=True)
+    coefs, _, _, _ = np.linalg.lstsq(A, res_mid, rcond=None)
+
+    t_out = np.linspace(0.0, 1.0, target_n)
+    l_out = (1.0 - t_out)[:, None] * p0 + t_out[:, None] * p1
+    A_out = (t_out * (1.0 - t_out))[:, None] * np.vander(t_out, d_eff - 1, increasing=True)
+    res_coords = l_out + np.dot(A_out, coefs)
+
+    res = [Vector(coord) for coord in res_coords]
+    res[0] = puntos[0].copy()
+    res[-1] = puntos[-1].copy()
+    return res
+
+
+def interpolar_catmull_rom(puntos, target_n, alpha=0.5):
+    M = len(puntos)
+    if M == 0:
+        return []
+    if M == 1:
+        return [puntos[0].copy() for _ in range(target_n)]
+    if M == 2:
+        return [puntos[0].lerp(puntos[-1], i / (target_n - 1)) for i in range(target_n)]
+
+    ext = [puntos[0] * 2.0 - puntos[1]] + list(puntos) + [puntos[-1] * 2.0 - puntos[-2]]
+
+    def cr_seg(q0, q1, q2, q3, u):
+        d01 = max((q1 - q0).length, 1e-5) ** alpha
+        d12 = max((q2 - q1).length, 1e-5) ** alpha
+        d23 = max((q3 - q2).length, 1e-5) ** alpha
+        t0 = 0.0
+        t1 = t0 + d01
+        t2 = t1 + d12
+        t3 = t2 + d23
+        t = t1 + u * (t2 - t1)
+
+        a1 = ((t1 - t) / (t1 - t0)) * q0 + ((t - t0) / (t1 - t0)) * q1
+        a2 = ((t2 - t) / (t2 - t1)) * q1 + ((t - t1) / (t2 - t1)) * q2
+        a3 = ((t3 - t) / (t3 - t2)) * q2 + ((t - t2) / (t3 - t2)) * q3
+        b1 = ((t2 - t) / (t2 - t0)) * a1 + ((t - t0) / (t2 - t0)) * a2
+        b2 = ((t3 - t) / (t3 - t1)) * a2 + ((t - t1) / (t3 - t1)) * a3
+        return ((t2 - t) / (t2 - t1)) * b1 + ((t - t1) / (t2 - t1)) * b2
+
+    acum = [0.0]
+    for i in range(M - 1):
+        acum.append(acum[-1] + max((puntos[i + 1] - puntos[i]).length, 1e-5))
+    total = acum[-1]
+
+    res = []
+    seg = 0
+    for k in range(target_n):
+        s = (k / (target_n - 1)) * total
+        while seg < M - 2 and acum[seg + 1] < s:
+            seg += 1
+        seg_len = acum[seg + 1] - acum[seg]
+        u = (s - acum[seg]) / seg_len if seg_len > 1e-8 else 0.0
+        res.append(cr_seg(ext[seg], ext[seg + 1], ext[seg + 2], ext[seg + 3], u))
+
+    res[0] = puntos[0].copy()
+    res[-1] = puntos[-1].copy()
+    return res
+
+
+def interpolar_spline_cubica(puntos, target_n):
+    M = len(puntos)
+    if M == 0:
+        return []
+    if M == 1:
+        return [puntos[0].copy() for _ in range(target_n)]
+    if M == 2 or not NUMPY_OK:
+        return [puntos[0].lerp(puntos[-1], i / (target_n - 1)) for i in range(target_n)]
+
+    coords = np.array([[p.x, p.y, p.z] for p in puntos], dtype=float)
+    t = np.zeros(M, dtype=float)
+    for i in range(M - 1):
+        t[i + 1] = t[i] + max(np.linalg.norm(coords[i + 1] - coords[i]), 1e-5)
+    t /= t[-1]
+
+    h = np.diff(t)
+    A = np.zeros((M, M), dtype=float)
+    rhs = np.zeros((M, 3), dtype=float)
+    A[0, 0] = 1.0
+    A[-1, -1] = 1.0
+
+    for i in range(1, M - 1):
+        A[i, i - 1] = h[i - 1]
+        A[i, i] = 2.0 * (h[i - 1] + h[i])
+        A[i, i + 1] = h[i]
+        rhs[i] = 6.0 * ((coords[i + 1] - coords[i]) / h[i] - (coords[i] - coords[i - 1]) / h[i - 1])
+
+    M_sec = np.linalg.solve(A, rhs)
+
+    t_eval = np.linspace(0.0, 1.0, target_n)
+    res = []
+    seg = 0
+    for s in t_eval:
+        while seg < M - 2 and t[seg + 1] < s:
+            seg += 1
+        hi = h[seg]
+        a = t[seg + 1] - s
+        b = s - t[seg]
+        pt = (
+            (M_sec[seg] * (a ** 3) + M_sec[seg + 1] * (b ** 3)) / (6.0 * hi)
+            + (coords[seg] / hi - M_sec[seg] * hi / 6.0) * a
+            + (coords[seg + 1] / hi - M_sec[seg + 1] * hi / 6.0) * b
+        )
+        res.append(Vector(pt))
+
+    res[0] = puntos[0].copy()
+    res[-1] = puntos[-1].copy()
+    return res
+
+
+def evaluar_borde(puntos, target_n, modo_borde, max_pts, grado):
+    if modo_borde == 'CATMULL_ROM':
+        return interpolar_catmull_rom(puntos, target_n)
+    elif modo_borde == 'SPLINE_CUBICA':
+        return interpolar_spline_cubica(puntos, target_n)
+    else:
+        pts_lim = limitar_puntos(puntos, max_pts)
+        return interpolar_polinomico_exacto(pts_lim, target_n, grado=grado)
+
+
+# ==============================================================================
+# CLOSED LOOPS (2 CIRCLES / CLOSED PROFILES)
+# ==============================================================================
+def resamplear_lazo_cerrado(puntos, n):
+    M = len(puntos)
+    if M == 0:
+        return []
+    if M == 1:
+        return [puntos[0].copy() for _ in range(n)]
+
+    cerrada = puntos + [puntos[0]]
+    acum = [0.0]
+    for i in range(M):
+        acum.append(acum[-1] + (cerrada[i + 1] - cerrada[i]).length)
+
+    total = acum[-1]
     if total < 1e-8:
-        n = len(work)
-        return [i / max(1, n - 1) for i in range(n)]
-    return [l / total for l in lengths]
+        return [puntos[0].copy() for _ in range(n)]
+
+    res = []
+    seg = 0
+    for k in range(n):
+        target = (k / n) * total
+        while seg < M - 1 and acum[seg + 1] < target:
+            seg += 1
+        seg_len = acum[seg + 1] - acum[seg]
+        t = (target - acum[seg]) / seg_len if seg_len > 1e-8 else 0.0
+        res.append(cerrada[seg].lerp(cerrada[seg + 1], t))
+    return res
 
 
-def sample_pts(pts, params, t, is_closed=False):
-    """Samples a polyline at arc parameter t in [0..1]."""
-    work = list(pts) + ([pts[0]] if is_closed else [])
-    if t <= 0.0:
-        return work[0].copy()
-    if t >= 1.0:
-        return work[-1].copy()
+def alinear_lazos_cerrados(loop1, loop2):
+    nu = len(loop1)
+    mejor_dist = None
+    mejor_loop = loop2
 
-    for i in range(len(params) - 1):
-        t0, t1 = params[i], params[i + 1]
-        if t0 <= t <= t1:
-            span = t1 - t0
-            alpha = (t - t0) / span if span > 1e-8 else 0.0
-            return work[i].lerp(work[i + 1], alpha)
-    return work[-1].copy()
+    for base in (loop2, list(reversed(loop2))):
+        for shift in range(nu):
+            rotado = base[shift:] + base[:shift]
+            dist = sum((loop1[i] - rotado[i]).length_squared for i in range(nu))
+            if mejor_dist is None or dist < mejor_dist:
+                mejor_dist = dist
+                mejor_loop = rotado
 
-
-def slice_polyline(pts, params, t_start, t_end):
-    """Extracts a sub-polyline between t_start and t_end."""
-    if t_end < t_start:
-        t_start, t_end = t_end, t_start
-    result = [sample_pts(pts, params, t_start, False)]
-    for p, t in zip(pts, params):
-        if t_start + 1e-5 < t < t_end - 1e-5:
-            result.append(p.copy())
-    result.append(sample_pts(pts, params, t_end, False))
-    return result
+    return mejor_loop
 
 
-def closest_u_and_dist(pts, params, query_pt, is_closed=False):
-    """Finds the closest parameter u in [0..1] and distance from query_pt to polyline."""
-    work = list(pts) + ([pts[0]] if is_closed else [])
-    best_dist_sq = float('inf')
-    best_u = 0.0
-
-    for i in range(len(work) - 1):
-        a = work[i]
-        b = work[i + 1]
-        ab = b - a
-        ab_len_sq = ab.length_squared
-        if ab_len_sq < 1e-12:
-            proj = a
-            s = 0.0
-        else:
-            s = max(0.0, min(1.0, (query_pt - a).dot(ab) / ab_len_sq))
-            proj = a + ab * s
-        d_sq = (query_pt - proj).length_squared
-        if d_sq < best_dist_sq:
-            best_dist_sq = d_sq
-            best_u = params[i] + s * (params[i + 1] - params[i])
-
-    return best_u, math.sqrt(best_dist_sq)
+def alinear_curva_abierta(ref, curva):
+    d_fwd = (ref[0] - curva[0]).length_squared + (ref[-1] - curva[-1]).length_squared
+    d_bwd = (ref[0] - curva[-1]).length_squared + (ref[-1] - curva[0]).length_squared
+    return list(curva) if d_fwd <= d_bwd else list(reversed(curva))
 
 
-def rotate_closed_pair(pts, verts, idx):
-    return pts[idx:] + pts[:idx], verts[idx:] + verts[:idx]
+def construir_puente_cerrado(loop1, loop2, nv):
+    nu = len(loop1)
+    verts = []
+    for i in range(nu):
+        for j in range(nv):
+            v = j / (nv - 1)
+            verts.append(loop1[i].lerp(loop2[i], v))
 
-
-def reverse_closed_pair(pts, verts):
-    return [pts[0]] + list(reversed(pts[1:])), [verts[0]] + list(reversed(verts[1:]))
-
-
-def should_reverse_by_quarters(pts_a, closed_a, pts_b, closed_b):
-    """Compares orientation at u=0.25 and u=0.75 to avoid twisting for any open/closed combination."""
-    ta = compute_arc_params_pts(pts_a, closed_a)
-    tb = compute_arc_params_pts(pts_b, closed_b)
-    pa_25 = sample_pts(pts_a, ta, 0.25, closed_a)
-    pa_75 = sample_pts(pts_a, ta, 0.75, closed_a)
-    pb_25 = sample_pts(pts_b, tb, 0.25, closed_b)
-    pb_75 = sample_pts(pts_b, tb, 0.75, closed_b)
-    d_same = (pa_25 - pb_25).length + (pa_75 - pb_75).length
-    d_rev = (pa_25 - pb_75).length + (pa_75 - pb_25).length
-    return d_rev < d_same
-
-
-def align_pair_for_segment(pts_a, verts_a, closed_a, pts_b, verts_b, closed_b):
-    """Aligns a pair of chains (Open/Open, Closed/Closed, or Mixed) without modifying shared BMVerts."""
-    pa, va = list(pts_a), list(verts_a)
-    pb, vb = list(pts_b), list(verts_b)
-
-    if closed_a and closed_b:
-        best_idx = min(range(len(pb)), key=lambda idx: (pb[idx] - pa[0]).length_squared)
-        pb, vb = rotate_closed_pair(pb, vb, best_idx)
-        if should_reverse_by_quarters(pa, True, pb, True):
-            pb, vb = reverse_closed_pair(pb, vb)
-    elif closed_a and not closed_b:
-        gap_mid = (pb[0] + pb[-1]) * 0.5
-        best_idx = min(range(len(pa)), key=lambda idx: (pa[idx] - gap_mid).length_squared)
-        pa, va = rotate_closed_pair(pa, va, best_idx)
-        if should_reverse_by_quarters(pa, True, pb, False):
-            pa, va = reverse_closed_pair(pa, va)
-    elif not closed_a and closed_b:
-        gap_mid = (pa[0] + pa[-1]) * 0.5
-        best_idx = min(range(len(pb)), key=lambda idx: (pb[idx] - gap_mid).length_squared)
-        pb, vb = rotate_closed_pair(pb, vb, best_idx)
-        if should_reverse_by_quarters(pa, False, pb, True):
-            pb, vb = reverse_closed_pair(pb, vb)
-    else:
-        d_same = (pa[0] - pb[0]).length + (pa[-1] - pb[-1]).length
-        d_rev = (pa[0] - pb[-1]).length + (pa[-1] - pb[0]).length
-        if d_rev < d_same:
-            pb.reverse()
-            vb.reverse()
-
-    return pa, va, pb, vb
-
-
-def smoothstep(t):
-    t = max(0.0, min(1.0, t))
-    return t * t * (3.0 - 2.0 * t)
-
-
-def eval_multi_rail_offset(rail_entries, u, v, is_closed_seg):
-    """Computes the blended rail deviation offset at (u, v)."""
-    if not rail_entries:
-        return Vector((0.0, 0.0, 0.0))
-
-    samples = []
-    for r in rail_entries:
-        r_pts = r['pts']
-        r_params = r['params']
-        r_pos = sample_pts(r_pts, r_params, v, False)
-        r_chord = r_pts[0].lerp(r_pts[-1], v)
-        delta = r_pos - r_chord
-
-        if is_closed_seg:
-            ua, ub = r['u_a'], r['u_b']
-            diff = ub - ua
-            if diff > 0.5:
-                diff -= 1.0
-            elif diff < -0.5:
-                diff += 1.0
-            uk = (ua + v * diff) % 1.0
-        else:
-            uk = (1.0 - v) * r['u_a'] + v * r['u_b']
-
-        samples.append((uk, delta))
-
-    samples.sort(key=lambda item: item[0])
-
-    if is_closed_seg:
-        if len(samples) == 1:
-            uk, dk = samples[0]
-            ang = 2.0 * math.pi * (u - uk)
-            weight = 0.5 * (1.0 + math.cos(ang))
-            return dk * weight
-
-        wrapped = [(samples[-1][0] - 1.0, samples[-1][1])] + samples + [(samples[0][0] + 1.0, samples[0][1])]
-        for i in range(len(wrapped) - 1):
-            u0, d0 = wrapped[i]
-            u1, d1 = wrapped[i + 1]
-            if u0 <= u <= u1:
-                span = u1 - u0
-                t = (u - u0) / span if span > 1e-8 else 0.0
-                return d0.lerp(d1, t)
-        return Vector((0.0, 0.0, 0.0))
-
-    anchors = []
-    u_first, d_first = samples[0]
-    if u_first > 0.05:
-        anchors.append((0.0, Vector((0.0, 0.0, 0.0))))
-    else:
-        anchors.append((0.0, d_first))
-
-    for uk, dk in samples:
-        if not anchors or abs(uk - anchors[-1][0]) > 1e-5:
-            anchors.append((uk, dk))
-        else:
-            anchors[-1] = (uk, (anchors[-1][1] + dk) * 0.5)
-
-    u_last, d_last = samples[-1]
-    if u_last < 0.95:
-        anchors.append((1.0, Vector((0.0, 0.0, 0.0))))
-    else:
-        if abs(1.0 - anchors[-1][0]) > 1e-5:
-            anchors.append((1.0, d_last))
-        else:
-            anchors[-1] = (1.0, d_last)
-
-    use_smoothstep = not (len(samples) == 2 and u_first <= 0.05 and u_last >= 0.95)
-
-    for i in range(len(anchors) - 1):
-        u0, d0 = anchors[i]
-        u1, d1 = anchors[i + 1]
-        if u0 <= u <= u1:
-            span = u1 - u0
-            t = (u - u0) / span if span > 1e-8 else 0.0
-            if use_smoothstep:
-                t = smoothstep(t)
-            return d0.lerp(d1, t)
-
-    return Vector((0.0, 0.0, 0.0))
-
-
-def stitch_rows(bm, row1, t1, row2, t2):
-    """Stitches two rows with differing vertex counts preserving winding order."""
     faces = []
-    l1 = len(row1)
-    l2 = len(row2)
-    i = 0
-    j = 0
+    for i in range(nu):
+        i_next = (i + 1) % nu
+        for j in range(nv - 1):
+            a = i * nv + j
+            b = i * nv + (j + 1)
+            c = i_next * nv + (j + 1)
+            d = i_next * nv + j
+            faces.append([a, b, c, d])
+    return verts, faces
 
-    while i < l1 - 1 or j < l2 - 1:
-        if i == l1 - 1:
-            verts_tri = (row1[i], row2[j], row2[j + 1])
-            j += 1
-        elif j == l2 - 1:
-            verts_tri = (row1[i], row2[j], row1[i + 1])
-            i += 1
+
+def linea_recta(a, b, n):
+    return [a.lerp(b, i / (n - 1)) for i in range(n)]
+
+
+# ==============================================================================
+# COONS / N-SIDED PATCHES (CLASSIC AND MULTI-EQUATION)
+# ==============================================================================
+def ordenar_lazo(curvas_puntos):
+    N = len(curvas_puntos)
+    if N < 2:
+        raise ValueError("At least 2 curves are required.")
+
+    def costo(orden, dirs):
+        total = 0.0
+        for k in range(N):
+            a = orden[k]
+            b = orden[(k + 1) % N]
+            fin_a = curvas_puntos[a][-1] if dirs[k] else curvas_puntos[a][0]
+            kb = (k + 1) % N
+            ini_b = curvas_puntos[b][0] if dirs[kb] else curvas_puntos[b][-1]
+            total += (fin_a - ini_b).length
+        return total
+
+    mejor = None
+    if N <= 6:
+        for perm in permutations(range(1, N)):
+            orden = (0,) + perm
+            for dirs in product((True, False), repeat=N):
+                c = costo(orden, dirs)
+                if mejor is None or c < mejor[0]:
+                    mejor = (c, orden, dirs)
+        _, orden, dirs = mejor
+    else:
+        orden = [0]
+        dirs = [True]
+        libres = set(range(1, N))
+        actual_fin = curvas_puntos[0][-1]
+        while libres:
+            mejor_c = None
+            for i in libres:
+                for fwd in (True, False):
+                    ini = curvas_puntos[i][0] if fwd else curvas_puntos[i][-1]
+                    d = (actual_fin - ini).length
+                    if mejor_c is None or d < mejor_c[0]:
+                        mejor_c = (d, i, fwd)
+            _, i, fwd = mejor_c
+            orden.append(i)
+            dirs.append(fwd)
+            libres.remove(i)
+            actual_fin = curvas_puntos[i][-1] if fwd else curvas_puntos[i][0]
+
+    direcciones = {idx: ('forward' if d else 'backward') for idx, d in zip(orden, dirs)}
+    return list(orden), direcciones
+
+
+def coons_bilinear(bottom, top, left, right, nu, nv):
+    P00 = bottom[0]
+    P10 = bottom[-1]
+    P01 = top[0]
+    P11 = top[-1]
+    verts = []
+    for i in range(nu):
+        u = i / (nu - 1)
+        for j in range(nv):
+            v = j / (nv - 1)
+            Cb = bottom[i]
+            Ct = top[i]
+            Cl = left[j]
+            Cr = right[j]
+            bilinear = (1 - u) * (1 - v) * P00 + u * (1 - v) * P10 + (1 - u) * v * P01 + u * v * P11
+            verts.append((1 - v) * Cb + v * Ct + (1 - u) * Cl + u * Cr - bilinear)
+
+    faces = []
+    for i in range(nu - 1):
+        for j in range(nv - 1):
+            idx = i * nv + j
+            faces.append([idx, idx + 1, idx + nv + 1, idx + nv])
+    return verts, faces
+
+
+def construir_quad(curvas_ordenadas, nu, nv):
+    N = len(curvas_ordenadas)
+    if N == 2:
+        bottom = curvas_ordenadas[0]
+        top = list(reversed(curvas_ordenadas[1]))
+        left = linea_recta(bottom[0], top[0], nv)
+        right = linea_recta(bottom[-1], top[-1], nv)
+    elif N == 3:
+        bottom = curvas_ordenadas[0]
+        right = curvas_ordenadas[1]
+        top = list(reversed(curvas_ordenadas[2]))
+        left = linea_recta(bottom[0], top[0], nv)
+    else:
+        bottom = curvas_ordenadas[0]
+        right = curvas_ordenadas[1]
+        top = list(reversed(curvas_ordenadas[2]))
+        left = list(reversed(curvas_ordenadas[3]))
+    return coons_bilinear(bottom, top, left, right, nu, nv)
+
+
+def construir_abanico(curvas_ordenadas, nu, nv):
+    N = len(curvas_ordenadas)
+    P = [c[0] for c in curvas_ordenadas]
+    centro = Vector((0, 0, 0))
+    for p in P:
+        centro += p
+    centro /= N
+
+    all_verts = []
+    all_faces = []
+    for i in range(N):
+        Pi = P[i]
+        Pi1 = P[(i + 1) % N]
+        bottom = curvas_ordenadas[i]
+        right = linea_recta(Pi1, centro, nv)
+        top = linea_recta(Pi, centro, nu)
+        left = [Pi] * nv
+        verts, faces = coons_bilinear(bottom, top, left, right, nu, nv)
+        offset = len(all_verts)
+        all_verts.extend(verts)
+        all_faces.extend([[idx + offset for idx in f] for f in faces])
+    return all_verts, all_faces
+
+
+def construir_malla_nlados(curvas_ordenadas, nu, nv):
+    N = len(curvas_ordenadas)
+
+    esquinas = []
+    for i in range(N):
+        fin_prev = curvas_ordenadas[(i - 1) % N][-1]
+        ini_curr = curvas_ordenadas[i][0]
+        esquinas.append((fin_prev + ini_curr) * 0.5)
+
+    perimetro = []
+    for i in range(N):
+        c = curvas_ordenadas[i]
+        perimetro.append(esquinas[i])
+        for k in range(1, nu - 1):
+            perimetro.append(c[k])
+
+    M = len(perimetro)
+    centro = Vector((0.0, 0.0, 0.0))
+    for p in perimetro:
+        centro += p
+    centro /= M
+
+    verts = []
+    rings = max(1, nv - 1)
+    for j in range(rings):
+        t = j / rings
+        for k in range(M):
+            verts.append(perimetro[k].lerp(centro, t))
+
+    idx_centro = len(verts)
+    verts.append(centro.copy())
+
+    faces = []
+    for j in range(rings - 1):
+        for k in range(M):
+            k_next = (k + 1) % M
+            a = j * M + k
+            b = j * M + k_next
+            c = (j + 1) * M + k_next
+            d = (j + 1) * M + k
+            faces.append([a, b, c, d])
+
+    last_ring = (rings - 1) * M
+    for k in range(M):
+        k_next = (k + 1) % M
+        faces.append([last_ring + k, last_ring + k_next, idx_centro])
+
+    return verts, faces
+
+
+def aplicar_solver_superficie(verts, faces, modo, iteraciones):
+    if modo == 'COONS_BILINEAL':
+        return verts
+
+    V = len(verts)
+    adj = [set() for _ in range(V)]
+    edge_count = defaultdict(int)
+
+    for f in faces:
+        L = len(f)
+        for i in range(L):
+            a = f[i]
+            b = f[(i + 1) % L]
+            adj[a].add(b)
+            adj[b].add(a)
+            key = (a, b) if a < b else (b, a)
+            edge_count[key] += 1
+
+    boundary = set()
+    for (a, b), cnt in edge_count.items():
+        if cnt == 1:
+            boundary.add(a)
+            boundary.add(b)
+
+    I = sorted(i for i in range(V) if i not in boundary and len(adj[i]) > 0)
+    if not I:
+        return verts
+    B = sorted(boundary)
+
+    if not NUMPY_OK:
+        res = [v.copy() for v in verts]
+        for _ in range(iteraciones):
+            for i in I:
+                nbs = adj[i]
+                avg = Vector((0.0, 0.0, 0.0))
+                for nb in nbs:
+                    avg += res[nb]
+                res[i] = avg / len(nbs)
+        return res
+
+    coords = np.array([[v.x, v.y, v.z] for v in verts], dtype=float)
+    I_arr = np.array(I, dtype=int)
+    B_arr = np.array(B, dtype=int)
+
+    if modo == 'LAPLACIANO':
+        if len(I) <= 800:
+            idx_map = {v: pos for pos, v in enumerate(I)}
+            nI = len(I)
+            A = np.zeros((nI, nI), dtype=float)
+            rhs = np.zeros((nI, 3), dtype=float)
+            for row, i in enumerate(I):
+                nbs = adj[i]
+                deg = float(len(nbs))
+                A[row, row] = 1.0
+                for nb in nbs:
+                    if nb in idx_map:
+                        A[row, idx_map[nb]] = -1.0 / deg
+                    else:
+                        rhs[row] += coords[nb] / deg
+            coords[I_arr] = np.linalg.solve(A, rhs)
         else:
-            diff_i = abs(t1[i + 1] - t2[j])
-            diff_j = abs(t1[i] - t2[j + 1])
-            if abs(diff_i - diff_j) < 1e-4:
-                diag_i = (row1[i + 1].co - row2[j].co).length
-                diag_j = (row1[i].co - row2[j + 1].co).length
-                advance_i = diag_i <= diag_j
+            deg = np.array([max(1, len(adj[i])) for i in range(V)], dtype=float)
+            eu, ev = [], []
+            for i in range(V):
+                for nb in adj[i]:
+                    eu.append(i)
+                    ev.append(nb)
+            eu = np.array(eu, dtype=int)
+            ev = np.array(ev, dtype=int)
+            for _ in range(iteraciones):
+                acc = np.zeros_like(coords)
+                np.add.at(acc, eu, coords[ev])
+                coords[I_arr] = acc[I_arr] / deg[I_arr, None]
+
+    elif modo == 'BIARMONICO':
+        if V <= 900:
+            L = np.zeros((V, V), dtype=float)
+            for i in range(V):
+                nbs = adj[i]
+                L[i, i] = float(len(nbs))
+                for nb in nbs:
+                    L[i, nb] = -1.0
+            M = L.T @ L
+            M_II = M[np.ix_(I_arr, I_arr)]
+            M_IB = M[np.ix_(I_arr, B_arr)]
+            coords[I_arr] = np.linalg.solve(M_II, -M_IB @ coords[B_arr])
+        else:
+            deg = np.array([len(adj[i]) for i in range(V)], dtype=float)
+            eu, ev = [], []
+            for i in range(V):
+                for nb in adj[i]:
+                    eu.append(i)
+                    ev.append(nb)
+            eu = np.array(eu, dtype=int)
+            ev = np.array(ev, dtype=int)
+
+            def apply_L(X):
+                Y = deg[:, None] * X
+                np.add.at(Y, eu, -X[ev])
+                return Y
+
+            def apply_M_II(X_I):
+                Z = np.zeros((V, 3), dtype=float)
+                Z[I_arr] = X_I
+                return apply_L(apply_L(Z))[I_arr]
+
+            Z_b = np.zeros((V, 3), dtype=float)
+            Z_b[B_arr] = coords[B_arr]
+            rhs = -apply_L(apply_L(Z_b))[I_arr]
+
+            x = coords[I_arr].copy()
+            r = rhs - apply_M_II(x)
+            p = r.copy()
+            rsold = np.sum(r * r, axis=0)
+
+            for _ in range(iteraciones):
+                Ap = apply_M_II(p)
+                denom = np.sum(p * Ap, axis=0)
+                alpha = np.where(denom > 1e-14, rsold / denom, 0.0)
+                x = x + alpha * p
+                r = r - alpha * Ap
+                rsnew = np.sum(r * r, axis=0)
+                if np.max(rsnew) < 1e-12:
+                    break
+                beta = np.where(rsold > 1e-14, rsnew / rsold, 0.0)
+                p = r + beta * p
+                rsold = rsnew
+            coords[I_arr] = x
+
+    return [Vector(c) for c in coords]
+
+
+# ==============================================================================
+# ADVANCED: LOFT & MULTI-RAIL SWEEP BY PROFILE RANGES
+# ==============================================================================
+def parallel_transport_frames(pts):
+    M = len(pts)
+    tangents = []
+    for j in range(M):
+        if j == 0:
+            t = pts[1] - pts[0]
+        elif j == M - 1:
+            t = pts[-1] - pts[-2]
+        else:
+            t = pts[j + 1] - pts[j - 1]
+        if t.length < 1e-8:
+            t = tangents[-1] if tangents else Vector((0.0, 0.0, 1.0))
+        else:
+            t = t.normalized()
+        tangents.append(t)
+
+    t0 = tangents[0]
+    ref = Vector((1.0, 0.0, 0.0)) if abs(t0.x) < 0.8 else Vector((0.0, 1.0, 0.0))
+    n0 = t0.cross(ref).normalized()
+    b0 = t0.cross(n0).normalized()
+    frames = [(t0, n0, b0)]
+
+    for j in range(1, M):
+        t_prev = tangents[j - 1]
+        t_curr = tangents[j]
+        q = t_prev.rotation_difference(t_curr)
+        n_curr = (q @ frames[-1][1]).normalized()
+        b_curr = t_curr.cross(n_curr).normalized()
+        n_curr = b_curr.cross(t_curr).normalized()
+        frames.append((t_curr, n_curr, b_curr))
+
+    return frames
+
+
+def calcular_pivote_perfil(perfil, punto_riel):
+    centro = sum(perfil, Vector((0.0, 0.0, 0.0))) / len(perfil)
+    max_ext = max((p - centro).length for p in perfil)
+    min_dist = min((p - punto_riel).length for p in perfil)
+    if min_dist <= max_ext * 2.5 + 0.1:
+        return punto_riel.copy()
+    return centro
+
+
+def riel_toca_perfiles(r_span, pa, pb):
+    ca = sum(pa, Vector((0.0, 0.0, 0.0))) / len(pa)
+    cb = sum(pb, Vector((0.0, 0.0, 0.0))) / len(pb)
+    size_a = max((p - ca).length for p in pa)
+    size_b = max((p - cb).length for p in pb)
+    d_a = min((p - r_span[0]).length for p in pa)
+    d_b = min((p - r_span[-1]).length for p in pb)
+    return (d_a <= max(0.05, size_a * 0.25)) and (d_b <= max(0.05, size_b * 0.25))
+
+
+def transportar_perfil(perfil, riel_pts, desde_fin=False):
+    frames = parallel_transport_frames(riel_pts)
+    M = len(riel_pts)
+    anchor_idx = M - 1 if desde_fin else 0
+    pivot = calcular_pivote_perfil(perfil, riel_pts[anchor_idx])
+    t0, n0, b0 = frames[anchor_idx]
+
+    coords_locales = []
+    for p in perfil:
+        d = p - pivot
+        coords_locales.append((d.dot(t0), d.dot(n0), d.dot(b0)))
+
+    anillos = []
+    for j in range(M):
+        tj, nj, bj = frames[j]
+        orig = riel_pts[j]
+        anillo = [orig + u * tj + v * nj + w * bj for (u, v, w) in coords_locales]
+        anillos.append(anillo)
+    return anillos
+
+
+def sweep_guia_relativa_1riel(pa, pb, r_span):
+    nv = len(r_span)
+    nu = len(pa)
+    frames = parallel_transport_frames(r_span)
+    t_ini = frames[0][0]
+    t_fin = frames[-1][0]
+
+    ca = sum(pa, Vector((0.0, 0.0, 0.0))) / nu
+    cb = sum(pb, Vector((0.0, 0.0, 0.0))) / nu
+
+    anillos = []
+    for j in range(nv):
+        v = j / (nv - 1)
+        t_curr = frames[j][0]
+        q_fwd = t_ini.rotation_difference(t_curr)
+        q_bwd = t_fin.rotation_difference(t_curr)
+
+        l_rail = r_span[0].lerp(r_span[-1], v)
+        delta_j = r_span[j] - l_rail
+
+        ring = []
+        for i in range(nu):
+            p_a_rot = ca + (q_fwd @ (pa[i] - ca))
+            p_b_rot = cb + (q_bwd @ (pb[i] - cb))
+            ring.append(p_a_rot.lerp(p_b_rot, v) + delta_j)
+        anillos.append(ring)
+    return anillos
+
+
+def dividir_riel_por_tramos(riel_raw, perfiles_slice, nv, modo_borde, max_pts, grado):
+    num_tramos = len(perfiles_slice) - 1
+    if num_tramos <= 1:
+        return [evaluar_borde(riel_raw, nv, modo_borde, max_pts, grado)]
+
+    dens = max(120, num_tramos * nv * 4)
+    riel_denso = evaluar_borde(riel_raw, dens, modo_borde, max_pts, grado)
+
+    cortes = [0]
+    for k in range(1, num_tramos):
+        pk = perfiles_slice[k]
+        prev = cortes[-1] + 1
+        max_idx = dens - (num_tramos - k)
+        mejor_idx = prev
+        mejor_d = None
+        for idx in range(prev, max_idx + 1):
+            d = min((riel_denso[idx] - p).length_squared for p in pk)
+            if mejor_d is None or d < mejor_d:
+                mejor_d = d
+                mejor_idx = idx
+        cortes.append(mejor_idx)
+    cortes.append(dens - 1)
+
+    tramos = []
+    for k in range(num_tramos):
+        sub_pts = riel_denso[cortes[k]:cortes[k + 1] + 1]
+        tramos.append(evaluar_borde(sub_pts, nv, modo_borde, max_pts, grado))
+    return tramos
+
+
+def pesos_rieles_rbf(u, u_rails, cerrada):
+    M = len(u_rails)
+    if M == 1:
+        return [1.0]
+
+    g = []
+    for r in range(M):
+        prod = 1.0
+        for s in range(M):
+            if r == s:
+                continue
+            if cerrada:
+                d = abs(math.sin(math.pi * (u - u_rails[s])))
             else:
-                advance_i = diff_i <= diff_j
+                d = abs(u - u_rails[s])
+            prod *= d * d
+        g.append(prod)
 
-            if advance_i:
-                verts_tri = (row1[i], row2[j], row1[i + 1])
-                i += 1
+    total = sum(g)
+    if total < 1e-12:
+        best = min(range(M), key=lambda r: abs(u - u_rails[r]))
+        return [1.0 if r == best else 0.0 for r in range(M)]
+    return [val / total for val in g]
+
+
+def construir_malla_loft(anillos, cerrado_u):
+    nu = len(anillos[0])
+    nv_total = len(anillos)
+    verts = []
+    for j in range(nv_total):
+        verts.extend(anillos[j])
+
+    faces = []
+    max_i = nu if cerrado_u else nu - 1
+    for j in range(nv_total - 1):
+        row0 = j * nu
+        row1 = (j + 1) * nu
+        for i in range(max_i):
+            i_next = (i + 1) % nu
+            faces.append([row0 + i, row0 + i_next, row1 + i_next, row1 + i])
+    return verts, faces
+
+
+def generar_loft_avanzado(context):
+    scene = context.scene
+    nu = scene.coons_auto_res_u
+    nv = scene.coons_auto_res_v
+    modo_borde = scene.coons_auto_ecuacion_borde
+    modo_riel = scene.coons_auto_modo_riel
+    max_pts = scene.coons_auto_max_pts
+    grado = scene.coons_auto_grado
+
+    perfiles_items = [item for item in scene.coons_auto_perfiles if item.obj is not None]
+    rieles_items = [item for item in scene.coons_auto_rieles if item.obj is not None]
+
+    if not perfiles_items:
+        raise ValueError("Add at least 1 profile to the Profiles list.")
+
+    if len(perfiles_items) == 1 and not rieles_items:
+        raise ValueError("With only 1 profile, you need to add at least 1 rail.")
+
+    perfiles_raw = []
+    cerradas_p = []
+    for item in perfiles_items:
+        pts, cerr = obtener_puntos_reales(item.obj)
+        perfiles_raw.append(pts)
+        cerradas_p.append(cerr)
+
+    cerrado_u = all(cerradas_p)
+
+    perfiles = []
+    for idx, (pts, cerr) in enumerate(zip(perfiles_raw, cerradas_p)):
+        if cerr:
+            p_res = resamplear_lazo_cerrado(pts, nu)
+            if idx > 0:
+                p_res = alinear_lazos_cerrados(perfiles[-1], p_res)
+        else:
+            p_res = evaluar_borde(pts, nu, modo_borde, max_pts, grado)
+            if idx > 0:
+                p_res = alinear_curva_abierta(perfiles[-1], p_res)
+        perfiles.append(p_res)
+
+    K = len(perfiles)
+
+    if K == 1:
+        r_pts_raw, r_cerr = obtener_puntos_reales(rieles_items[0].obj)
+        if r_cerr:
+            riel = resamplear_lazo_cerrado(r_pts_raw, nv)
+            riel.append(riel[0].copy())
+        else:
+            riel = evaluar_borde(r_pts_raw, nv, modo_borde, max_pts, grado)
+            if (riel[-1] - perfiles[0][0]).length < (riel[0] - perfiles[0][0]).length:
+                riel = list(reversed(riel))
+
+        anillos = transportar_perfil(perfiles[0], riel, desde_fin=False)
+        verts, faces = construir_malla_loft(anillos, cerrado_u)
+        return finalizar_superficie(context, verts, faces, soldar=r_cerr, base_nombre="Coons_Loft")
+
+    tramos_por_span = defaultdict(list)
+
+    for item in rieles_items:
+        a = max(0, min(K - 1, item.perfil_inicio - 1))
+        b = max(0, min(K - 1, item.perfil_fin - 1))
+        if a == b:
+            continue
+        if a > b:
+            a, b = b, a
+
+        r_raw, _ = obtener_puntos_reales(item.obj)
+        d_ini_a = min((r_raw[0] - p).length_squared for p in perfiles[a])
+        d_fin_a = min((r_raw[-1] - p).length_squared for p in perfiles[a])
+        if d_fin_a < d_ini_a:
+            r_raw = list(reversed(r_raw))
+
+        tramos_riel = dividir_riel_por_tramos(r_raw, perfiles[a:b + 1], nv, modo_borde, max_pts, grado)
+        for offset_s, r_span in enumerate(tramos_riel):
+            s_idx = a + offset_s
+            pa = perfiles[s_idx]
+            i_attach = min(range(nu), key=lambda i: (pa[i] - r_span[0]).length_squared)
+            u_attach = (i_attach / nu) if cerrado_u else (i_attach / (nu - 1))
+            tramos_por_span[s_idx].append((u_attach, r_span))
+
+    if not any(tramos_por_span.values()):
+        anillos = []
+        if K == 2:
+            for j in range(nv):
+                v = j / (nv - 1)
+                anillos.append([perfiles[0][i].lerp(perfiles[1][i], v) for i in range(nu)])
+        else:
+            total_v = (K - 1) * (nv - 1) + 1
+            columnas = [
+                evaluar_borde([perfiles[k][i] for k in range(K)], total_v, modo_borde, max(K, max_pts), grado)
+                for i in range(nu)
+            ]
+            for j in range(total_v):
+                anillos.append([columnas[i][j] for i in range(nu)])
+
+        verts, faces = construir_malla_loft(anillos, cerrado_u)
+        return finalizar_superficie(context, verts, faces, soldar=False, base_nombre="Coons_Loft")
+
+    anillos_totales = []
+    for s in range(K - 1):
+        pa = perfiles[s]
+        pb = perfiles[s + 1]
+        rieles_span = tramos_por_span.get(s, [])
+
+        if not rieles_span:
+            anillos_span = [
+                [pa[i].lerp(pb[i], j / (nv - 1)) for i in range(nu)]
+                for j in range(nv)
+            ]
+        elif len(rieles_span) == 1:
+            _, r_span = rieles_span[0]
+            if modo_riel == 'EXACTO':
+                usar_exacto = True
+            elif modo_riel == 'GUIA':
+                usar_exacto = False
             else:
-                verts_tri = (row1[i], row2[j], row2[j + 1])
-                j += 1
+                usar_exacto = riel_toca_perfiles(r_span, pa, pb)
 
-        if len(set(verts_tri)) == 3 and bm.faces.get(verts_tri) is None:
-            try:
-                faces.append(bm.faces.new(verts_tri))
-            except ValueError:
-                pass
+            if usar_exacto:
+                fwd = transportar_perfil(pa, r_span, desde_fin=False)
+                bwd = transportar_perfil(pb, r_span, desde_fin=True)
+                anillos_span = [
+                    [fwd[j][i].lerp(bwd[j][i], j / (nv - 1)) for i in range(nu)]
+                    for j in range(nv)
+                ]
+            else:
+                anillos_span = sweep_guia_relativa_1riel(pa, pb, r_span)
+        else:
+            rieles_unicos = []
+            for u_r, r_span in rieles_span:
+                if not any(abs(u_r - u_ex) < 1e-4 for u_ex, _, _ in rieles_unicos):
+                    if modo_riel == 'EXACTO':
+                        exacto_r = True
+                    elif modo_riel == 'GUIA':
+                        exacto_r = False
+                    else:
+                        exacto_r = riel_toca_perfiles(r_span, pa, pb)
+                    rieles_unicos.append((u_r, r_span, exacto_r))
 
-    return faces
+            u_vals = [u_r for u_r, _, _ in rieles_unicos]
+            anillos_span = []
+            for j in range(nv):
+                v = j / (nv - 1)
+                q_base = [pa[i].lerp(pb[i], v) for i in range(nu)]
+                deltas = []
+                for u_r, r_span, exacto_r in rieles_unicos:
+                    if exacto_r:
+                        idx_r = round(u_r * (nu if cerrado_u else (nu - 1))) % nu
+                        deltas.append(r_span[j] - q_base[idx_r])
+                    else:
+                        l_rail = r_span[0].lerp(r_span[-1], v)
+                        deltas.append(r_span[j] - l_rail)
 
+                ring = []
+                for i in range(nu):
+                    u = (i / nu) if cerrado_u else (i / (nu - 1))
+                    ws = pesos_rieles_rbf(u, u_vals, cerrado_u)
+                    despl = Vector((0.0, 0.0, 0.0))
+                    for w, d in zip(ws, deltas):
+                        despl += w * d
+                    ring.append(q_base[i] + despl)
+                anillos_span.append(ring)
 
-def renumber_items(collection, prefix):
-    for idx, item in enumerate(collection):
-        item.name = f"{prefix}{idx + 1}"
+        if s > 0:
+            anillos_span = anillos_span[1:]
+        anillos_totales.extend(anillos_span)
+
+    verts, faces = construir_malla_loft(anillos_totales, cerrado_u)
+    return finalizar_superficie(context, verts, faces, soldar=False, base_nombre="Coons_Loft")
 
 
 # ==============================================================================
-# Property Groups & UILists
+# ADDON COLLECTION, UNIQUE NAMING AND FINALIZATION
 # ==============================================================================
-
-class XLOFT_ProfileItem(bpy.types.PropertyGroup):
-    name: bpy.props.StringProperty(name="Name", default="P1")
-    obj_name: bpy.props.StringProperty(name="Object", default="")
-    obj_type: bpy.props.StringProperty(name="Type", default="MESH")
-    spline_index: bpy.props.IntProperty(name="Spline Index", default=0)
-    vert_indices_str: bpy.props.StringProperty(name="Indices", default="")
-    coords_json: bpy.props.StringProperty(name="Coords", default="[]")
-    is_closed: bpy.props.BoolProperty(name="Closed", default=False)
-    vert_count: bpy.props.IntProperty(name="Verts", default=0)
+def esta_en_escena(col, root):
+    if col.name in root.children:
+        return True
+    return any(esta_en_escena(col, child) for child in root.children)
 
 
-class XLOFT_RailItem(bpy.types.PropertyGroup):
-    name: bpy.props.StringProperty(name="Name", default="R1")
-    obj_name: bpy.props.StringProperty(name="Object", default="")
-    obj_type: bpy.props.StringProperty(name="Type", default="MESH")
-    spline_index: bpy.props.IntProperty(name="Spline Index", default=0)
-    vert_indices_str: bpy.props.StringProperty(name="Indices", default="")
-    coords_json: bpy.props.StringProperty(name="Coords", default="[]")
-    is_closed: bpy.props.BoolProperty(name="Closed", default=False)
-    vert_count: bpy.props.IntProperty(name="Verts", default=0)
-    profile_a: bpy.props.IntProperty(
-        name="Profile 1 (P#)",
-        description="First profile number connected by this rail",
-        default=1,
-        min=1,
+def obtener_coleccion_addon(context, nombre="Coons Auto"):
+    col = bpy.data.collections.get(nombre)
+    if col is None:
+        col = bpy.data.collections.new(nombre)
+    if not esta_en_escena(col, context.scene.collection):
+        context.scene.collection.children.link(col)
+    return col
+
+
+def obtener_nombre_unico(base="Coons_AutoSurf"):
+    if base not in bpy.data.objects and base not in bpy.data.meshes and base not in bpy.data.curves:
+        return base
+    i = 1
+    while True:
+        candidato = f"{base}_{i:03d}"
+        if (
+            candidato not in bpy.data.objects
+            and candidato not in bpy.data.meshes
+            and candidato not in bpy.data.curves
+        ):
+            return candidato
+        i += 1
+
+
+def finalizar_superficie(context, verts, faces, soldar, base_nombre="Coons_AutoSurf"):
+    col = obtener_coleccion_addon(context, "Coons Auto")
+    nombre = obtener_nombre_unico(base_nombre)
+
+    mesh = bpy.data.meshes.new(nombre)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+
+    if soldar:
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0001)
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.update()
+
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+
+    obj = bpy.data.objects.new(nombre, mesh)
+    col.objects.link(obj)
+
+    for o in context.selected_objects:
+        o.select_set(False)
+    obj.select_set(True)
+    context.view_layer.objects.active = obj
+    return nombre
+
+
+def generar_desde_datos(context, datos_curvas):
+    scene = context.scene
+    nu = scene.coons_auto_res_u
+    nv = scene.coons_auto_res_v
+    max_pts = scene.coons_auto_max_pts
+    grado = scene.coons_auto_grado
+    modo_sup = scene.coons_auto_ecuacion_sup
+    modo_borde = scene.coons_auto_ecuacion_borde
+    iteraciones = scene.coons_auto_iteraciones
+
+    N = len(datos_curvas)
+    curvas_raw = [p for p, _ in datos_curvas]
+    cerradas = [c for _, c in datos_curvas]
+
+    if N == 2 and cerradas[0] and cerradas[1]:
+        loop1 = resamplear_lazo_cerrado(curvas_raw[0], nu)
+        loop2 = resamplear_lazo_cerrado(curvas_raw[1], nu)
+        loop2 = alinear_lazos_cerrados(loop1, loop2)
+        verts, faces = construir_puente_cerrado(loop1, loop2, nv)
+        verts = aplicar_solver_superficie(verts, faces, modo_sup, iteraciones)
+        return finalizar_superficie(context, verts, faces, soldar=False)
+
+    curvas_para_orden = [limitar_puntos(pts, max_pts) for pts in curvas_raw] if modo_borde == 'POLINOMICO' else curvas_raw
+    orden, direcciones = ordenar_lazo(curvas_para_orden)
+
+    curvas_ordenadas = []
+    for pos, idx in enumerate(orden):
+        pts = curvas_raw[idx]
+        if direcciones[idx] == 'backward':
+            pts = list(reversed(pts))
+
+        if N == 2 or N > 4:
+            target_len = nu
+        else:
+            target_len = nu if pos in (0, 2) else nv
+
+        pts = evaluar_borde(pts, target_len, modo_borde, max_pts, grado)
+        curvas_ordenadas.append(pts)
+
+    if N <= 4:
+        verts, faces = construir_quad(curvas_ordenadas, nu, nv)
+        verts = aplicar_solver_superficie(verts, faces, modo_sup, iteraciones)
+        return finalizar_superficie(context, verts, faces, soldar=False)
+    else:
+        if modo_sup == 'COONS_BILINEAL':
+            verts, faces = construir_abanico(curvas_ordenadas, nu, nv)
+            return finalizar_superficie(context, verts, faces, soldar=True)
+        else:
+            verts, faces = construir_malla_nlados(curvas_ordenadas, nu, nv)
+            verts = aplicar_solver_superficie(verts, faces, modo_sup, iteraciones)
+            return finalizar_superficie(context, verts, faces, soldar=False)
+
+
+# ==============================================================================
+# PROPERTY GROUPS & UI LISTS FOR PROFILES AND RAILS (ADVANCED LOFT)
+# ==============================================================================
+class CoonsPerfilItem(bpy.types.PropertyGroup):
+    obj: bpy.props.PointerProperty(name="Profile", type=bpy.types.Object)
+
+
+class CoonsRielItem(bpy.types.PropertyGroup):
+    obj: bpy.props.PointerProperty(name="Rail", type=bpy.types.Object)
+    perfil_inicio: bpy.props.IntProperty(
+        name="From P",
+        description="Start profile index (P1, P2, ...)",
+        default=1, min=1, max=999,
     )
-    profile_b: bpy.props.IntProperty(
-        name="Profile 2 (P#)",
-        description="Second profile number connected by this rail",
-        default=2,
-        min=1,
+    perfil_fin: bpy.props.IntProperty(
+        name="To P",
+        description="End profile index (P1, P2, ...)",
+        default=2, min=1, max=999,
     )
 
 
-class XLOFT_UL_profiles(bpy.types.UIList):
+class COONS_UL_perfiles(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
-        if self.layout_type in {'DEFAULT', 'COMPACT'}:
-            row = layout.row(align=True)
-            ico = 'OUTLINER_OB_CURVE' if item.obj_type == 'CURVE' else 'EDGESEL'
-            row.label(text=item.name, icon=ico)
-            row.label(text=f"{item.vert_count} verts")
-        elif self.layout_type == 'GRID':
-            layout.alignment = 'CENTER'
-            layout.label(text=item.name)
+        if item.obj is not None:
+            ic = 'CURVE_DATA' if item.obj.type == 'CURVE' else 'MESH_DATA'
+            layout.label(text=f"P{index + 1}: {item.obj.name}", icon=ic)
+        else:
+            layout.label(text=f"P{index + 1}: (Deleted object)", icon='ERROR')
 
 
-class XLOFT_UL_rails(bpy.types.UIList):
+class COONS_UL_rieles(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
-        if self.layout_type in {'DEFAULT', 'COMPACT'}:
-            row = layout.row(align=True)
-            ico = 'OUTLINER_OB_CURVE' if item.obj_type == 'CURVE' else 'CURVE_PATH'
-            row.label(text=item.name, icon=ico)
-            row.label(text=f"P{item.profile_a} - P{item.profile_b}")
-            row.label(text=f"{item.vert_count} v")
-        elif self.layout_type == 'GRID':
-            layout.alignment = 'CENTER'
-            layout.label(text=item.name)
+        row = layout.row(align=True)
+        if item.obj is not None:
+            ic = 'CURVE_DATA' if item.obj.type == 'CURVE' else 'MESH_DATA'
+            row.label(text=f"R{index + 1}: {item.obj.name}", icon=ic)
+        else:
+            row.label(text=f"R{index + 1}: (Deleted)", icon='ERROR')
+        row.label(text=f"[P{item.perfil_inicio} → P{item.perfil_fin}]")
 
 
 # ==============================================================================
-# Operators: Profiles
+# MAIN OPERATORS & UTILITIES
 # ==============================================================================
-
-class XLOFT_OT_add_profile(bpy.types.Operator):
-    bl_idname = "xloft.add_profile"
-    bl_label = "Add Profile"
-    bl_description = "Store 1 or 2 selected Mesh/Curve chains as Profiles (non-active = 1st, active = 2nd)"
+class COONS_OT_preset_todoterreno(bpy.types.Operator):
+    bl_idname = "coons.preset_todoterreno"
+    bl_label = "Best All-Around"
+    bl_description = "Applies the best all-around settings: Biharmonic + Catmull-Rom + 16x16 + 120 iterations"
     bl_options = {'REGISTER', 'UNDO'}
-
-    @classmethod
-    def poll(cls, context):
-        return context.mode in {'OBJECT', 'EDIT_MESH', 'EDIT_CURVE'}
-
-    def execute(self, context):
-        chains, err = extract_chains_from_selection(context)
-        if err:
-            self.report({'WARNING'}, err)
-            return {'CANCELLED'}
-
-        profiles = context.scene.xloft_profiles
-        for ch in chains:
-            item = profiles.add()
-            item.obj_name = ch['obj_name']
-            item.obj_type = ch['obj_type']
-            item.spline_index = ch['spline_index']
-            item.vert_indices_str = ",".join(str(i) for i in ch['indices'])
-            item.coords_json = json.dumps([[v.x, v.y, v.z] for v in ch['coords']])
-            item.is_closed = ch['is_closed']
-            item.vert_count = len(ch['coords'])
-
-        renumber_items(profiles, "P")
-        context.scene.xloft_profiles_index = len(profiles) - 1
-        return {'FINISHED'}
-
-
-class XLOFT_OT_delete_profile(bpy.types.Operator):
-    bl_idname = "xloft.delete_profile"
-    bl_label = "Delete Profile"
-    bl_description = "Delete the selected Profile from the list"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    @classmethod
-    def poll(cls, context):
-        return len(context.scene.xloft_profiles) > 0
 
     def execute(self, context):
         scene = context.scene
-        profiles = scene.xloft_profiles
-        idx = scene.xloft_profiles_index
-        if 0 <= idx < len(profiles):
-            profiles.remove(idx)
-            renumber_items(profiles, "P")
-            scene.xloft_profiles_index = min(max(0, idx - 1), max(0, len(profiles) - 1))
+        scene.coons_auto_ecuacion_sup = 'BIARMONICO'
+        scene.coons_auto_ecuacion_borde = 'CATMULL_ROM'
+        scene.coons_auto_res_u = 16
+        scene.coons_auto_res_v = 16
+        scene.coons_auto_max_lados = 8
+        scene.coons_auto_iteraciones = 120
+        self.report({'INFO'}, "Preset 'Best All-Around' applied.")
         return {'FINISHED'}
 
 
-class XLOFT_OT_move_profile(bpy.types.Operator):
-    bl_idname = "xloft.move_profile"
+class COONS_OT_preset_defecto(bpy.types.Operator):
+    bl_idname = "coons.preset_defecto"
+    bl_label = "★ Default"
+    bl_description = "Restores original default settings (Coons Bilinear + Pure Polynomial)"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        scene = context.scene
+        scene.coons_auto_ecuacion_sup = 'COONS_BILINEAL'
+        scene.coons_auto_ecuacion_borde = 'POLINOMICO'
+        scene.coons_auto_res_u = 14
+        scene.coons_auto_res_v = 14
+        scene.coons_auto_max_lados = 8
+        scene.coons_auto_iteraciones = 80
+        scene.coons_auto_max_pts = 5
+        scene.coons_auto_grado = 4
+        self.report({'INFO'}, "Original '★ Default' settings restored.")
+        return {'FINISHED'}
+
+
+class COONS_OT_desde_seleccion(bpy.types.Operator):
+    bl_idname = "coons.desde_seleccion"
+    bl_label = "Generate Surface (Selection)"
+    bl_description = "Generates a surface from 2 to N selected curves/meshes"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        scene = context.scene
+        max_lados = scene.coons_auto_max_lados
+        objs = [o for o in context.selected_objects if o.type in ('CURVE', 'MESH')]
+
+        if len(objs) < 2 or len(objs) > max_lados:
+            self.report({'ERROR'}, f"Select between 2 and {max_lados} curves/meshes.")
+            return {'CANCELLED'}
+
+        try:
+            datos_curvas = [obtener_puntos_reales(o) for o in objs]
+            nombre = generar_desde_datos(context, datos_curvas)
+        except Exception as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+
+        self.report({'INFO'}, f"Surface '{nombre}' created in collection 'Coons Auto'.")
+        return {'FINISHED'}
+
+
+class COONS_OT_reparar_malla(bpy.types.Operator):
+    """Repairs corrupted normals, duplicate vertices, and shading on the active mesh"""
+    bl_idname = "coons.reparar_malla"
+    bl_label = "Repair Mesh & Normals"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.active_object is not None and context.active_object.type == 'MESH'
+
+    def execute(self, context):
+        obj = context.active_object
+
+        if bpy.ops.object.mode_set.poll():
+            bpy.ops.object.mode_set(mode='OBJECT')
+
+        if hasattr(obj.data, "attributes"):
+            for attr in list(obj.data.attributes):
+                if "normal" in attr.name.lower() and not getattr(attr, "is_internal", False):
+                    try:
+                        obj.data.attributes.remove(attr)
+                    except Exception:
+                        pass
+
+        if hasattr(bpy.ops.mesh, "customdata_custom_split_normals_clear"):
+            try:
+                bpy.ops.mesh.customdata_custom_split_normals_clear()
+            except Exception:
+                pass
+
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
+        bpy.ops.mesh.remove_doubles(threshold=0.0001)
+        bpy.ops.mesh.normals_make_consistent(inside=False)
+        bpy.ops.object.mode_set(mode='OBJECT')
+
+        try:
+            bpy.ops.object.shade_auto_smooth()
+        except Exception:
+            bpy.ops.object.shade_smooth()
+            if hasattr(obj.data, "use_auto_smooth"):
+                obj.data.use_auto_smooth = True
+                obj.data.auto_smooth_angle = 0.523599
+
+        self.report({'INFO'}, "Mesh repaired successfully!")
+        return {'FINISHED'}
+
+
+class COONS_OT_subdivide_simplify(bpy.types.Operator):
+    """Subdivides the longest edge or simplifies lines to match an exact vertex count"""
+    bl_idname = "coons.subdivide_simplify"
+    bl_label = "Subdivide & Simplify Lines"
+    bl_description = "Adjusts selected mesh lines to an exact vertex count"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    target_verts: bpy.props.IntProperty(
+        name="Exact Vertex Count",
+        description="Result will have exactly this many vertices. "
+                    "If fewer, the longest edge is subdivided; if more, the line is simplified",
+        default=10,
+        min=2,
+        soft_max=10000,
+    )
+
+    @staticmethod
+    def _extract_points(obj):
+        """Return the ordered points of the line in LOCAL coordinates."""
+        me = obj.data
+        in_edit = me.is_editmode
+        bm = bmesh.from_edit_mesh(me) if in_edit else bmesh.new()
+        if not in_edit:
+            bm.from_mesh(me)
+
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+
+        if not bm.verts:
+            if not in_edit:
+                bm.free()
+            return None
+
+        ends = [v for v in bm.verts if len(v.link_edges) == 1]
+        current = ends[0] if ends else bm.verts[0]
+
+        points = []
+        visited_edges = set()
+        max_steps = len(bm.verts) + 10
+        step = 0
+
+        while current and step < max_steps:
+            points.append(current.co.copy())
+            nxt = None
+            for edge in current.link_edges:
+                if edge not in visited_edges:
+                    nxt = edge.other_vert(current)
+                    visited_edges.add(edge)
+                    break
+            current = nxt
+            step += 1
+
+        if not in_edit:
+            bm.free()
+        return points
+
+    @staticmethod
+    def _point_segment_dist(p, a, b):
+        ab = b - a
+        ap = p - a
+        len_sq = ab.length_squared
+        if len_sq == 0:
+            return (p - a).length
+        t = max(0.0, min(1.0, ap.dot(ab) / len_sq))
+        return (p - (a + t * ab)).length
+
+    @classmethod
+    def _rdp(cls, pts, epsilon):
+        if len(pts) < 3:
+            return pts[:]
+        d_max = 0.0
+        index = 0
+        for i in range(1, len(pts) - 1):
+            d = cls._point_segment_dist(pts[i], pts[0], pts[-1])
+            if d > d_max:
+                index = i
+                d_max = d
+        if d_max > epsilon:
+            left = cls._rdp(pts[:index + 1], epsilon)
+            right = cls._rdp(pts[index:], epsilon)
+            return left[:-1] + right
+        return [pts[0], pts[-1]]
+
+    @staticmethod
+    def _resample(pts, count):
+        if count < 2 or len(pts) < 2:
+            return pts
+        lengths = [0.0]
+        total = 0.0
+        for i in range(len(pts) - 1):
+            total += (pts[i + 1] - pts[i]).length
+            lengths.append(total)
+        if total == 0:
+            return [pts[0].copy() for _ in range(count)]
+
+        step = total / (count - 1)
+        out = [pts[0].copy()]
+        idx = 0
+        for i in range(1, count - 1):
+            target = i * step
+            while idx < len(lengths) - 2 and lengths[idx + 1] < target:
+                idx += 1
+            l0, l1 = lengths[idx], lengths[idx + 1]
+            f = 0.0 if (l1 - l0) == 0 else (target - l0) / (l1 - l0)
+            out.append(pts[idx].lerp(pts[idx + 1], f))
+        out.append(pts[-1].copy())
+        return out
+
+    @classmethod
+    def _simplify(cls, pts, target):
+        if len(pts) <= 2 or target <= 2:
+            return cls._resample(pts, target)
+        tol = 0.00001
+        best = pts[:]
+        for _ in range(30):
+            res = cls._rdp(pts, tol)
+            if len(res) <= target:
+                best = res
+                break
+            tol *= 1.4
+        if len(best) != target:
+            base = best if len(best) > 2 else pts
+            return cls._resample(base, target)
+        return best
+
+    @staticmethod
+    def _subdivide_longest(pts, target, matrix):
+        """Insert midpoints on the LONGEST edge (measured in world space)."""
+        pts = [p.copy() for p in pts]
+        while len(pts) < target and len(pts) >= 2:
+            longest = -1.0
+            idx = 0
+            for i in range(len(pts) - 1):
+                l = ((matrix @ pts[i + 1]) - (matrix @ pts[i])).length
+                if l > longest:
+                    longest = l
+                    idx = i
+            pts.insert(idx + 1, pts[idx].lerp(pts[idx + 1], 0.5))
+        return pts
+
+    @staticmethod
+    def _create_object(context, base_name, pts):
+        nombre = obtener_nombre_unico(f"{base_name}_simplified")
+        me = bpy.data.meshes.new(nombre)
+        ob = bpy.data.objects.new(nombre, me)
+        col = obtener_coleccion_addon(context, "Coons Auto")
+        col.objects.link(ob)
+
+        bm = bmesh.new()
+        last = None
+        for p in pts:
+            v = bm.verts.new(p)
+            if last:
+                bm.edges.new((last, v))
+            last = v
+        bm.to_mesh(me)
+        bm.free()
+        return ob
+
+    def invoke(self, context, event):
+        if not any(o.type == 'MESH' for o in context.selected_objects):
+            self.report({'WARNING'}, "Select at least one mesh.")
+            return {'CANCELLED'}
+        return context.window_manager.invoke_props_dialog(self)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "target_verts")
+        layout.label(text=f"Target: {self.target_verts} verts", icon='CHECKMARK')
+
+    def execute(self, context):
+        if context.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+
+        selected = [o for o in context.selected_objects if o.type == 'MESH']
+        if not selected:
+            self.report({'WARNING'}, "Select at least one mesh.")
+            return {'CANCELLED'}
+
+        for o in context.selected_objects:
+            o.select_set(False)
+
+        to_hide = []
+        for obj in selected:
+            pts = self._extract_points(obj)
+            if not pts:
+                continue
+
+            if len(pts) < self.target_verts:
+                final = self._subdivide_longest(pts, self.target_verts, obj.matrix_world)
+            elif len(pts) > self.target_verts:
+                final = self._simplify(pts, self.target_verts)
+            else:
+                final = pts
+
+            base = obj.name.split("_simplified")[0]
+            new_obj = self._create_object(context, base, final)
+            new_obj.matrix_world = obj.matrix_world.copy()
+
+            to_hide.append(obj)
+            new_obj.select_set(True)
+            context.view_layer.objects.active = new_obj
+
+        for obj in to_hide:
+            obj.hide_set(True)
+
+        self.report({'INFO'}, f"Adjusted to exactly {self.target_verts} vertices.")
+        return {'FINISHED'}
+
+
+# ==============================================================================
+# OPERATORS: NURBS PATH FROM SELECTION
+# ==============================================================================
+class COONS_OT_path_store_selection(bpy.types.Operator):
+    """Stores selected elements in the order they were selected"""
+    bl_idname = "coons.path_store_selection"
+    bl_label = "Store Selection"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        global COONS_STORED_PATH_POINTS
+        obj = context.edit_object
+
+        if not obj or obj.type != 'MESH':
+            self.report({'WARNING'}, "You must be in Edit Mode with a Mesh.")
+            return {'CANCELLED'}
+
+        bm = bmesh.from_edit_mesh(obj.data)
+        matrix = obj.matrix_world
+
+        history = [elem for elem in bm.select_history if elem.select]
+
+        new_coords = []
+        if history:
+            for elem in history:
+                if isinstance(elem, bmesh.types.BMVert):
+                    new_coords.append(matrix @ elem.co)
+                elif isinstance(elem, bmesh.types.BMEdge):
+                    mid = (elem.verts[0].co + elem.verts[1].co) / 2.0
+                    new_coords.append(matrix @ mid)
+                elif isinstance(elem, bmesh.types.BMFace):
+                    new_coords.append(matrix @ elem.calc_center_median())
+        else:
+            for v in bm.verts:
+                if v.select:
+                    new_coords.append(matrix @ v.co)
+
+        if not new_coords:
+            self.report({'WARNING'}, "No vertices/edges/faces selected.")
+            return {'CANCELLED'}
+
+        COONS_STORED_PATH_POINTS.extend(new_coords)
+        self.report({'INFO'}, f"Stored {len(new_coords)} point(s). Total: {len(COONS_STORED_PATH_POINTS)}")
+        return {'FINISHED'}
+
+
+class COONS_OT_path_clear_selection(bpy.types.Operator):
+    """Clears the stored points array for NURBS Path"""
+    bl_idname = "coons.path_clear_selection"
+    bl_label = "Clear List"
+
+    def execute(self, context):
+        global COONS_STORED_PATH_POINTS
+        COONS_STORED_PATH_POINTS.clear()
+        self.report({'INFO'}, "Point list cleared.")
+        return {'FINISHED'}
+
+
+class COONS_OT_path_create_nurbs(bpy.types.Operator):
+    """Creates a NURBS Path passing through the stored points"""
+    bl_idname = "coons.path_create_nurbs"
+    bl_label = "Create NURBS Path"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        global COONS_STORED_PATH_POINTS
+
+        if len(COONS_STORED_PATH_POINTS) < 2:
+            self.report({'ERROR'}, "You need at least 2 stored points.")
+            return {'CANCELLED'}
+
+        if context.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+
+        bpy.ops.curve.primitive_nurbs_path_add(
+            enter_editmode=False,
+            align='WORLD',
+            location=(0, 0, 0),
+            scale=(1, 1, 1)
+        )
+
+        curve_obj = context.active_object
+        curve_data = curve_obj.data
+
+        nombre = obtener_nombre_unico("Coons_Path")
+        curve_obj.name = nombre
+        curve_data.name = nombre
+
+        col = obtener_coleccion_addon(context, "Coons Auto")
+        for c in list(curve_obj.users_collection):
+            c.objects.unlink(curve_obj)
+        col.objects.link(curve_obj)
+
+        curve_data.splines.clear()
+        spline = curve_data.splines.new('NURBS')
+        spline.points.add(len(COONS_STORED_PATH_POINTS) - 1)
+
+        inv_matrix = curve_obj.matrix_world.inverted()
+        for i, coord in enumerate(COONS_STORED_PATH_POINTS):
+            local_coord = inv_matrix @ coord
+            spline.points[i].co = (local_coord.x, local_coord.y, local_coord.z, 1.0)
+
+        spline.order_u = min(4, len(COONS_STORED_PATH_POINTS))
+        spline.use_endpoint_u = True
+
+        self.report({'INFO'}, f"NURBS curve '{nombre}' created with {len(COONS_STORED_PATH_POINTS)} points.")
+        return {'FINISHED'}
+
+
+# ==============================================================================
+# OPERATORS: PROFILES AND RAILS (ADVANCED LOFT)
+# ==============================================================================
+class COONS_OT_add_perfil(bpy.types.Operator):
+    bl_idname = "coons.add_perfil"
+    bl_label = "Add Profile"
+    bl_description = "Stores selected curves/meshes as Profiles (P1, P2, ...)"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        scene = context.scene
+        objs = [o for o in context.selected_objects if o.type in ('CURVE', 'MESH')]
+        if not objs:
+            self.report({'WARNING'}, "Select at least one curve or mesh.")
+            return {'CANCELLED'}
+
+        existentes = {item.obj for item in scene.coons_auto_perfiles if item.obj is not None}
+        agregados = 0
+        for o in objs:
+            if o not in existentes:
+                item = scene.coons_auto_perfiles.add()
+                item.obj = o
+                agregados += 1
+        scene.coons_auto_perfil_idx = max(0, len(scene.coons_auto_perfiles) - 1)
+        self.report({'INFO'}, f"Added {agregados} profile(s).")
+        return {'FINISHED'}
+
+
+class COONS_OT_del_perfil(bpy.types.Operator):
+    bl_idname = "coons.del_perfil"
+    bl_label = "Remove Profile"
+    bl_description = "Removes the selected profile from the list"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        scene = context.scene
+        idx = scene.coons_auto_perfil_idx
+        if 0 <= idx < len(scene.coons_auto_perfiles):
+            scene.coons_auto_perfiles.remove(idx)
+            scene.coons_auto_perfil_idx = max(0, min(idx, len(scene.coons_auto_perfiles) - 1))
+        return {'FINISHED'}
+
+
+class COONS_OT_clear_perfiles(bpy.types.Operator):
+    bl_idname = "coons.clear_perfiles"
+    bl_label = "Clear Profiles"
+    bl_description = "Removes all stored profiles"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        context.scene.coons_auto_perfiles.clear()
+        context.scene.coons_auto_perfil_idx = 0
+        return {'FINISHED'}
+
+
+class COONS_OT_move_perfil(bpy.types.Operator):
+    bl_idname = "coons.move_perfil"
     bl_label = "Move Profile"
-    bl_description = "Reorder the selected Profile"
+    bl_description = "Changes profile order in the array (P1, P2, ...)"
     bl_options = {'REGISTER', 'UNDO'}
 
     direction: bpy.props.EnumProperty(items=[('UP', "Up", ""), ('DOWN', "Down", "")])
 
-    @classmethod
-    def poll(cls, context):
-        return len(context.scene.xloft_profiles) > 1
-
     def execute(self, context):
         scene = context.scene
-        profiles = scene.xloft_profiles
-        idx = scene.xloft_profiles_index
+        idx = scene.coons_auto_perfil_idx
+        n = len(scene.coons_auto_perfiles)
+        if n < 2:
+            return {'CANCELLED'}
         new_idx = idx - 1 if self.direction == 'UP' else idx + 1
-        if 0 <= new_idx < len(profiles):
-            profiles.move(idx, new_idx)
-            renumber_items(profiles, "P")
-            scene.xloft_profiles_index = new_idx
+        if 0 <= new_idx < n:
+            scene.coons_auto_perfiles.move(idx, new_idx)
+            scene.coons_auto_perfil_idx = new_idx
         return {'FINISHED'}
 
 
-class XLOFT_OT_clear_profiles(bpy.types.Operator):
-    bl_idname = "xloft.clear_profiles"
-    bl_label = "Clear Profiles"
-    bl_description = "Remove all stored Profiles"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    @classmethod
-    def poll(cls, context):
-        return len(context.scene.xloft_profiles) > 0
-
-    def execute(self, context):
-        context.scene.xloft_profiles.clear()
-        context.scene.xloft_profiles_index = 0
-        return {'FINISHED'}
-
-
-# ==============================================================================
-# Operators: Rails
-# ==============================================================================
-
-class XLOFT_OT_add_rail(bpy.types.Operator):
-    bl_idname = "xloft.add_rail"
+class COONS_OT_add_riel(bpy.types.Operator):
+    bl_idname = "coons.add_riel"
     bl_label = "Add Rail"
-    bl_description = "Store 1 or 2 selected Mesh/Curve chains as Rails (non-active = 1st, active = 2nd)"
+    bl_description = "Stores selected curves/meshes as Rails (R1, R2, ...)"
     bl_options = {'REGISTER', 'UNDO'}
 
-    @classmethod
-    def poll(cls, context):
-        return context.mode in {'OBJECT', 'EDIT_MESH', 'EDIT_CURVE'}
-
     def execute(self, context):
-        chains, err = extract_chains_from_selection(context)
-        if err:
-            self.report({'WARNING'}, err)
+        scene = context.scene
+        objs = [o for o in context.selected_objects if o.type in ('CURVE', 'MESH')]
+        if not objs:
+            self.report({'WARNING'}, "Select at least one curve or mesh for the rail.")
             return {'CANCELLED'}
 
-        for ch in chains:
-            if ch['is_closed']:
-                self.report({'WARNING'}, "A Rail must be an open curve between two Profiles.")
-                return {'CANCELLED'}
-
-        scene = context.scene
-        rails = scene.xloft_rails
-        profiles = scene.xloft_profiles
-
-        p_data = []
-        if len(profiles) >= 2:
-            for p_item in profiles:
-                p_pts = get_item_world_coords(context, p_item)
-                p_params = compute_arc_params_pts(p_pts, p_item.is_closed)
-                p_data.append((p_pts, p_params, p_item.is_closed))
-
-        for ch in chains:
-            coords = ch['coords']
-            item = rails.add()
-            item.obj_name = ch['obj_name']
-            item.obj_type = ch['obj_type']
-            item.spline_index = ch['spline_index']
-            item.vert_indices_str = ",".join(str(i) for i in ch['indices'])
-            item.coords_json = json.dumps([[v.x, v.y, v.z] for v in coords])
-            item.is_closed = False
-            item.vert_count = len(coords)
-
-            if len(p_data) >= 2:
-                best_a = min(range(len(p_data)), key=lambda i: closest_u_and_dist(*p_data[i][:2], coords[0], p_data[i][2])[1])
-                best_b = min(range(len(p_data)), key=lambda i: closest_u_and_dist(*p_data[i][:2], coords[-1], p_data[i][2])[1])
-                if best_a != best_b:
-                    item.profile_a = min(best_a, best_b) + 1
-                    item.profile_b = max(best_a, best_b) + 1
-                else:
-                    item.profile_a = max(1, len(profiles) - 1)
-                    item.profile_b = len(profiles)
-            else:
-                item.profile_a = 1
-                item.profile_b = 2
-
-        renumber_items(rails, "R")
-        scene.xloft_rails_index = len(rails) - 1
+        existentes = {item.obj for item in scene.coons_auto_rieles if item.obj is not None}
+        fin_def = max(2, len(scene.coons_auto_perfiles))
+        agregados = 0
+        for o in objs:
+            if o not in existentes:
+                item = scene.coons_auto_rieles.add()
+                item.obj = o
+                item.perfil_inicio = 1
+                item.perfil_fin = fin_def
+                agregados += 1
+        scene.coons_auto_riel_idx = max(0, len(scene.coons_auto_rieles) - 1)
+        self.report({'INFO'}, f"Added {agregados} rail(s).")
         return {'FINISHED'}
 
 
-class XLOFT_OT_delete_rail(bpy.types.Operator):
-    bl_idname = "xloft.delete_rail"
-    bl_label = "Delete Rail"
-    bl_description = "Delete the selected Rail from the list"
+class COONS_OT_del_riel(bpy.types.Operator):
+    bl_idname = "coons.del_riel"
+    bl_label = "Remove Rail"
+    bl_description = "Removes the selected rail from the list"
     bl_options = {'REGISTER', 'UNDO'}
-
-    @classmethod
-    def poll(cls, context):
-        return len(context.scene.xloft_rails) > 0
 
     def execute(self, context):
         scene = context.scene
-        rails = scene.xloft_rails
-        idx = scene.xloft_rails_index
-        if 0 <= idx < len(rails):
-            rails.remove(idx)
-            renumber_items(rails, "R")
-            scene.xloft_rails_index = min(max(0, idx - 1), max(0, len(rails) - 1))
+        idx = scene.coons_auto_riel_idx
+        if 0 <= idx < len(scene.coons_auto_rieles):
+            scene.coons_auto_rieles.remove(idx)
+            scene.coons_auto_riel_idx = max(0, min(idx, len(scene.coons_auto_rieles) - 1))
         return {'FINISHED'}
 
 
-class XLOFT_OT_clear_rails(bpy.types.Operator):
-    bl_idname = "xloft.clear_rails"
+class COONS_OT_clear_rieles(bpy.types.Operator):
+    bl_idname = "coons.clear_rieles"
     bl_label = "Clear Rails"
-    bl_description = "Remove all stored Rails"
+    bl_description = "Removes all stored rails"
     bl_options = {'REGISTER', 'UNDO'}
 
-    @classmethod
-    def poll(cls, context):
-        return len(context.scene.xloft_rails) > 0
-
     def execute(self, context):
-        context.scene.xloft_rails.clear()
-        context.scene.xloft_rails_index = 0
+        context.scene.coons_auto_rieles.clear()
+        context.scene.coons_auto_riel_idx = 0
         return {'FINISHED'}
 
 
-# ==============================================================================
-# Operator: Generate Surface
-# ==============================================================================
-
-class XLOFT_OT_generate_surface(bpy.types.Operator):
-    bl_idname = "xloft.generate_surface"
-    bl_label = "Generate Surface"
-    bl_description = "Generate lofted surface across stored Profiles using assigned Rails"
+class COONS_OT_generar_avanzado(bpy.types.Operator):
+    bl_idname = "coons.generar_avanzado"
+    bl_label = "Generate Loft / Rails"
+    bl_description = "Generates a Loft / Sweep surface using the stored Profiles and Rails"
     bl_options = {'REGISTER', 'UNDO'}
 
-    @classmethod
-    def poll(cls, context):
-        return len(context.scene.xloft_profiles) >= 2
-
     def execute(self, context):
-        scene = context.scene
-        profiles = scene.xloft_profiles
-        rails = scene.xloft_rails
-
-        n_profiles = len(profiles)
-        if n_profiles < 2:
-            self.report({'WARNING'}, "Store at least 2 Profiles first.")
+        try:
+            nombre = generar_loft_avanzado(context)
+        except Exception as e:
+            self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
 
-        # 1. Load profile coordinates & create shared BMVerts
-        raw_pts_list = []
-        closed_flags = []
-        for p_item in profiles:
-            pts = get_item_world_coords(context, p_item)
-            if len(pts) < 2:
-                self.report({'WARNING'}, f"{p_item.name} has fewer than 2 vertices.")
-                return {'CANCELLED'}
-            raw_pts_list.append(pts)
-            closed_flags.append(p_item.is_closed)
-
-        bm = bmesh.new()
-        profile_bmverts = [[bm.verts.new(co) for co in pts] for pts in raw_pts_list]
-
-        # 2. Align each consecutive segment (supports Open, Closed, or Mixed)
-        seg_data = []
-        for seg_idx in range(n_profiles - 1):
-            if seg_idx == 0:
-                base_pts_a = raw_pts_list[0]
-                base_verts_a = profile_bmverts[0]
-            else:
-                # Keep continuity with previous segment's aligned end profile
-                base_pts_a = seg_data[-1]['pts_b']
-                base_verts_a = seg_data[-1]['verts_b']
-
-            ca = closed_flags[seg_idx]
-            cb = closed_flags[seg_idx + 1]
-            pa, va, pb, vb = align_pair_for_segment(
-                base_pts_a, base_verts_a, ca,
-                raw_pts_list[seg_idx + 1], profile_bmverts[seg_idx + 1], cb,
-            )
-            seg_data.append({
-                'pts_a': pa,
-                'verts_a': va,
-                'closed_a': ca,
-                't_a': compute_arc_params_pts(pa, ca),
-                'pts_b': pb,
-                'verts_b': vb,
-                'closed_b': cb,
-                't_b': compute_arc_params_pts(pb, cb),
-                'is_closed_seg': ca and cb,
-            })
-
-        # 3. Assign rails to segments
-        segment_rails = [[] for _ in range(n_profiles - 1)]
-
-        for r_item in rails:
-            pa = r_item.profile_a
-            pb = r_item.profile_b
-            if pa == pb or pa < 1 or pb < 1 or pa > n_profiles or pb > n_profiles:
-                self.report({'WARNING'}, f"{r_item.name} has invalid profile targets (P{pa} - P{pb}). Skipped.")
-                continue
-
-            idx_a = min(pa, pb) - 1
-            idx_b = max(pa, pb) - 1
-
-            r_pts = get_item_world_coords(context, r_item)
-            if len(r_pts) < 2:
-                continue
-
-            start_seg = seg_data[idx_a]
-            end_seg = seg_data[idx_b - 1]
-
-            d_same = (
-                closest_u_and_dist(start_seg['pts_a'], start_seg['t_a'], r_pts[0], start_seg['closed_a'])[1]
-                + closest_u_and_dist(end_seg['pts_b'], end_seg['t_b'], r_pts[-1], end_seg['closed_b'])[1]
-            )
-            d_rev = (
-                closest_u_and_dist(start_seg['pts_a'], start_seg['t_a'], r_pts[-1], start_seg['closed_a'])[1]
-                + closest_u_and_dist(end_seg['pts_b'], end_seg['t_b'], r_pts[0], end_seg['closed_b'])[1]
-            )
-            if d_rev < d_same:
-                r_pts = list(reversed(r_pts))
-
-            r_params = compute_arc_params_pts(r_pts, False)
-
-            if idx_b - idx_a == 1:
-                u_a, _ = closest_u_and_dist(start_seg['pts_a'], start_seg['t_a'], r_pts[0], start_seg['closed_a'])
-                u_b, _ = closest_u_and_dist(start_seg['pts_b'], start_seg['t_b'], r_pts[-1], start_seg['closed_b'])
-                segment_rails[idx_a].append({
-                    'pts': r_pts,
-                    'params': r_params,
-                    'u_a': u_a,
-                    'u_b': u_b,
-                })
-            else:
-                split_t = [0.0]
-                for mid_idx in range(idx_a + 1, idx_b):
-                    mid_seg = seg_data[mid_idx]
-                    best_t = 0.5
-                    best_d = float('inf')
-                    steps = max(20, len(r_pts) * 2)
-                    for s in range(1, steps):
-                        t_cand = s / steps
-                        pt_cand = sample_pts(r_pts, r_params, t_cand, False)
-                        _, d_cand = closest_u_and_dist(mid_seg['pts_a'], mid_seg['t_a'], pt_cand, mid_seg['closed_a'])
-                        if d_cand < best_d:
-                            best_d = d_cand
-                            best_t = t_cand
-                    split_t.append(max(split_t[-1] + 1e-4, min(0.999, best_t)))
-                split_t.append(1.0)
-
-                for seg_offset in range(idx_b - idx_a):
-                    seg_idx = idx_a + seg_offset
-                    cur_seg = seg_data[seg_idx]
-                    sub_pts = slice_polyline(r_pts, r_params, split_t[seg_offset], split_t[seg_offset + 1])
-                    sub_params = compute_arc_params_pts(sub_pts, False)
-                    u_a, _ = closest_u_and_dist(cur_seg['pts_a'], cur_seg['t_a'], sub_pts[0], cur_seg['closed_a'])
-                    u_b, _ = closest_u_and_dist(cur_seg['pts_b'], cur_seg['t_b'], sub_pts[-1], cur_seg['closed_b'])
-                    segment_rails[seg_idx].append({
-                        'pts': sub_pts,
-                        'params': sub_params,
-                        'u_a': u_a,
-                        'u_b': u_b,
-                    })
-
-        # 4. Build faces per segment
-        cuts_v = scene.xloft_cuts_v
-        smooth_iters = scene.xloft_smooth
-        tri_to_quad = scene.xloft_tri_to_quad
-
-        created_faces = []
-        free_interior_verts = []
-
-        for seg_idx, sd in enumerate(seg_data):
-            pts_a = sd['pts_a']
-            pts_b = sd['pts_b']
-            t_a = sd['t_a']
-            t_b = sd['t_b']
-            verts_a = sd['verts_a']
-            verts_b = sd['verts_b']
-            closed_a = sd['closed_a']
-            closed_b = sd['closed_b']
-            is_closed_seg = sd['is_closed_seg']
-            rails_here = segment_rails[seg_idx]
-
-            cols = max(len(pts_a), len(pts_b))
-            if is_closed_seg:
-                cols = max(cols, 4)
-                u_vals = [j / cols for j in range(cols)]
-            else:
-                cols = max(cols, 2)
-                u_vals = [j / (cols - 1) for j in range(cols)]
-
-            grid_rows = []
-            for r in range(1, cuts_v):
-                v_param = r / cuts_v
-                row = []
-
-                rail_u_at_v = []
-                for rr in rails_here:
-                    if is_closed_seg:
-                        diff = rr['u_b'] - rr['u_a']
-                        if diff > 0.5:
-                            diff -= 1.0
-                        elif diff < -0.5:
-                            diff += 1.0
-                        rail_u_at_v.append((rr['u_a'] + v_param * diff) % 1.0)
-                    else:
-                        rail_u_at_v.append((1.0 - v_param) * rr['u_a'] + v_param * rr['u_b'])
-
-                col_tol = 0.6 / max(1, cols - 1)
-
-                for u in u_vals:
-                    pa = sample_pts(pts_a, t_a, u, closed_a)
-                    pb = sample_pts(pts_b, t_b, u, closed_b)
-                    base_pos = pa.lerp(pb, v_param)
-                    offset = eval_multi_rail_offset(rails_here, u, v_param, is_closed_seg)
-                    nv = bm.verts.new(base_pos + offset)
-                    row.append(nv)
-
-                    is_pinned_by_rail = False
-                    for ru in rail_u_at_v:
-                        dist_u = min(abs(u - ru), 1.0 - abs(u - ru)) if is_closed_seg else abs(u - ru)
-                        if dist_u <= col_tol:
-                            is_pinned_by_rail = True
-                            break
-                    if not is_pinned_by_rail:
-                        free_interior_verts.append(nv)
-
-                grid_rows.append(row)
-
-            row_a_wrapped = verts_a + ([verts_a[0]] if closed_a else [])
-            row_b_wrapped = verts_b + ([verts_b[0]] if closed_b else [])
-            t_grid = u_vals + ([1.0] if is_closed_seg else [])
-
-            if not grid_rows:
-                created_faces.extend(stitch_rows(bm, row_a_wrapped, t_a, row_b_wrapped, t_b))
-            else:
-                first_row = grid_rows[0] + ([grid_rows[0][0]] if is_closed_seg else [])
-                created_faces.extend(stitch_rows(bm, row_a_wrapped, t_a, first_row, t_grid))
-
-                for r in range(len(grid_rows) - 1):
-                    r1 = grid_rows[r]
-                    r2 = grid_rows[r + 1]
-                    limit = cols if is_closed_seg else cols - 1
-                    for c in range(limit):
-                        c_next = (c + 1) % cols
-                        quad = (r1[c], r2[c], r2[c_next], r1[c_next])
-                        try:
-                            created_faces.append(bm.faces.new(quad))
-                        except ValueError:
-                            pass
-
-                last_row = grid_rows[-1] + ([grid_rows[-1][0]] if is_closed_seg else [])
-                created_faces.extend(stitch_rows(bm, last_row, t_grid, row_b_wrapped, t_b))
-
-        # 5. Smooth interior vertices
-        if smooth_iters > 0 and free_interior_verts:
-            bm.verts.ensure_lookup_table()
-            for _ in range(smooth_iters):
-                new_positions = {}
-                for v in free_interior_verts:
-                    neighbors = [e.other_vert(v).co for e in v.link_edges]
-                    if neighbors:
-                        avg = sum(neighbors, Vector((0.0, 0.0, 0.0))) / len(neighbors)
-                        new_positions[v] = v.co.lerp(avg, 0.5)
-                for v, pos in new_positions.items():
-                    v.co = pos
-
-        created_faces = [f for f in created_faces if f.is_valid]
-        if created_faces:
-            bmesh.ops.recalc_face_normals(bm, faces=created_faces)
-
-        if tri_to_quad and created_faces:
-            bmesh.ops.join_triangles(
-                bm,
-                faces=created_faces,
-                angle_face_threshold=math.radians(45),
-                angle_shape_threshold=math.radians(45),
-            )
-
-        new_mesh = bpy.data.meshes.new("Loft_Surface")
-        bm.to_mesh(new_mesh)
-        bm.free()
-
-        new_obj = bpy.data.objects.new("Loft_Surface", new_mesh)
-        context.collection.objects.link(new_obj)
-
-        if context.mode == 'OBJECT':
-            bpy.ops.object.select_all(action='DESELECT')
-            new_obj.select_set(True)
-            context.view_layer.objects.active = new_obj
-
+        self.report({'INFO'}, f"Surface '{nombre}' created in collection 'Coons Auto'.")
         return {'FINISHED'}
 
 
 # ==============================================================================
-# UI Panel
+# UI PANELS
 # ==============================================================================
-
-class XLOFT_PT_main_panel(bpy.types.Panel):
-    bl_label = "X-Loft Surface"
-    bl_idname = "XLOFT_PT_main_panel"
+class VIEW3D_PT_coons_auto(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "X-Loft"
+    bl_category = 'Coons Auto'
+    bl_label = "Coons / N-Sided Multi-Equation"
 
     def draw(self, context):
         layout = self.layout
         scene = context.scene
 
-        # --- Profiles Section ---
-        box_p = layout.box()
-        box_p.label(text="Profiles (P1, P2, ...)", icon='OUTLINER_OB_CURVE')
+        box_preset = layout.box()
+        box_preset.label(text="Quick Presets:", icon='PRESET')
+        row_p = box_preset.row(align=True)
+        row_p.operator("coons.preset_todoterreno", icon='SHADERFX', text="Best All-Around")
+        row_p.operator("coons.preset_defecto", icon='LOOP_BACK', text="★ Default")
 
-        row = box_p.row()
-        row.template_list(
-            "XLOFT_UL_profiles", "",
-            scene, "xloft_profiles",
-            scene, "xloft_profiles_index",
-            rows=3,
-        )
+        box_eq = layout.box()
+        box_eq.label(text="Equation Selector:", icon='RNA')
+        box_eq.prop(scene, "coons_auto_ecuacion_sup", text="Patch")
+        box_eq.prop(scene, "coons_auto_ecuacion_borde", text="Edges")
 
-        col_btns = row.column(align=True)
-        col_btns.operator("xloft.add_profile", text="", icon='ADD')
-        col_btns.operator("xloft.delete_profile", text="", icon='REMOVE')
-        col_btns.separator()
-        op_up = col_btns.operator("xloft.move_profile", text="", icon='TRIA_UP')
-        op_up.direction = 'UP'
-        op_dn = col_btns.operator("xloft.move_profile", text="", icon='TRIA_DOWN')
-        op_dn.direction = 'DOWN'
-        col_btns.separator()
-        col_btns.operator("xloft.clear_profiles", text="", icon='TRASH')
+        box_uv = layout.box()
+        box_uv.label(text="U / V Resolution:", icon='GRID')
+        row = box_uv.row(align=True)
+        row.prop(scene, "coons_auto_res_u", text="U")
+        row.prop(scene, "coons_auto_res_v", text="V")
 
-        row_actions_p = box_p.row(align=True)
-        row_actions_p.operator("xloft.add_profile", text="Add Profile", icon='ADD')
-        row_actions_p.operator("xloft.delete_profile", text="Delete Profile", icon='REMOVE')
+        box_n = layout.box()
+        box_n.label(text="N-Sided Patch & Solver:", icon='MESH_GRID')
+        box_n.prop(scene, "coons_auto_max_lados", text="Max Sides (N)")
+        if scene.coons_auto_ecuacion_sup != 'COONS_BILINEAL':
+            box_n.prop(scene, "coons_auto_iteraciones", text="Solver Iterations")
 
-        # --- Rails Section ---
-        box_r = layout.box()
-        box_r.label(text="Rails (R1, R2, ...)", icon='CURVE_PATH')
-
-        row_r = box_r.row()
-        row_r.template_list(
-            "XLOFT_UL_rails", "",
-            scene, "xloft_rails",
-            scene, "xloft_rails_index",
-            rows=3,
-        )
-
-        col_r_btns = row_r.column(align=True)
-        col_r_btns.operator("xloft.add_rail", text="", icon='ADD')
-        col_r_btns.operator("xloft.delete_rail", text="", icon='REMOVE')
-        col_r_btns.separator()
-        col_r_btns.operator("xloft.clear_rails", text="", icon='TRASH')
-
-        row_actions_r = box_r.row(align=True)
-        row_actions_r.operator("xloft.add_rail", text="Add Rail", icon='ADD')
-        row_actions_r.operator("xloft.delete_rail", text="Delete Rail", icon='REMOVE')
-
-        if 0 <= scene.xloft_rails_index < len(scene.xloft_rails):
-            active_rail = scene.xloft_rails[scene.xloft_rails_index]
-            sub = box_r.box()
-            sub.label(text=f"Rail Settings: {active_rail.name}", icon='PREFERENCES')
-            row_inputs = sub.row(align=True)
-            row_inputs.prop(active_rail, "profile_a", text="P1")
-            row_inputs.prop(active_rail, "profile_b", text="P2")
-
-            n_prof = len(scene.xloft_profiles)
-            pa, pb = active_rail.profile_a, active_rail.profile_b
-            if pa == pb or pa > n_prof or pb > n_prof:
-                sub.label(text="Invalid profile range!", icon='ERROR')
-            else:
-                sub.label(text=f"Connects: P{pa} <-> P{pb}", icon='LINKED')
-
-        # --- Surface Settings & Generate ---
-        box_s = layout.box()
-        box_s.label(text="Surface Settings", icon='MOD_SUBSURF')
-        box_s.prop(scene, "xloft_cuts_v")
-        box_s.prop(scene, "xloft_smooth")
-        box_s.prop(scene, "xloft_tri_to_quad")
+        if scene.coons_auto_ecuacion_borde == 'POLINOMICO':
+            box_p = layout.box()
+            box_p.label(text="Pure Polynomial (Default):", icon='IPO_BEZIER')
+            box_p.prop(scene, "coons_auto_max_pts", text="Max Points")
+            box_p.prop(scene, "coons_auto_grado", text="Poly Degree")
 
         layout.separator()
-        col_gen = layout.column()
-        col_gen.scale_y = 1.4
-        col_gen.operator("xloft.generate_surface", text="Generate Surface", icon='SURFACE_DATA')
+        col_act = layout.column(align=True)
+        col_act.scale_y = 1.25
+        col_act.operator("coons.desde_seleccion", icon='SURFACE_NCURVE', text="Generate Surface")
+        col_act.operator("coons.subdivide_simplify", icon='LINENUMBERS_ON', text="Subdivide & Simplify Lines")
+        col_act.operator("coons.reparar_malla", icon='AUTO', text="Repair Mesh & Normals!")
+
+
+class VIEW3D_PT_coons_avanzado(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Coons Auto'
+    bl_parent_id = "VIEW3D_PT_coons_auto"
+    bl_label = "Advanced: Loft & Rails"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        box_p = layout.box()
+        box_p.label(text=f"Profiles ({len(scene.coons_auto_perfiles)}):", icon='OUTLINER_DATA_CURVE')
+        row = box_p.row()
+        row.template_list(
+            "COONS_UL_perfiles", "",
+            scene, "coons_auto_perfiles",
+            scene, "coons_auto_perfil_idx",
+            rows=3,
+        )
+        col_btn = row.column(align=True)
+        col_btn.operator("coons.add_perfil", icon='ADD', text="")
+        col_btn.operator("coons.del_perfil", icon='REMOVE', text="")
+        col_btn.separator()
+        col_btn.operator("coons.move_perfil", icon='TRIA_UP', text="").direction = 'UP'
+        col_btn.operator("coons.move_perfil", icon='TRIA_DOWN', text="").direction = 'DOWN'
+        col_btn.separator()
+        col_btn.operator("coons.clear_perfiles", icon='TRASH', text="")
+
+        box_r = layout.box()
+        box_r.label(text=f"Rails ({len(scene.coons_auto_rieles)}):", icon='MOD_CURVE')
+        row_r = box_r.row()
+        row_r.template_list(
+            "COONS_UL_rieles", "",
+            scene, "coons_auto_rieles",
+            scene, "coons_auto_riel_idx",
+            rows=3,
+        )
+        col_rbtn = row_r.column(align=True)
+        col_rbtn.operator("coons.add_riel", icon='ADD', text="")
+        col_rbtn.operator("coons.del_riel", icon='REMOVE', text="")
+        col_rbtn.separator()
+        col_rbtn.operator("coons.clear_rieles", icon='TRASH', text="")
+
+        idx_r = scene.coons_auto_riel_idx
+        if 0 <= idx_r < len(scene.coons_auto_rieles):
+            riel = scene.coons_auto_rieles[idx_r]
+            sub = box_r.box()
+            sub.label(text=f"Active Range for R{idx_r + 1}:", icon='ARROW_LEFTRIGHT')
+            row_rng = sub.row(align=True)
+            row_rng.prop(riel, "perfil_inicio", text="From P")
+            row_rng.prop(riel, "perfil_fin", text="To P")
+
+        box_r.prop(scene, "coons_auto_modo_riel", text="Mode")
+
+        layout.separator()
+        layout.operator("coons.generar_avanzado", icon='SURFACE_NSURFACE', text="Generate Loft / Rails")
+
+
+class VIEW3D_PT_coons_nurbs_path(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Coons Auto'
+    bl_parent_id = "VIEW3D_PT_coons_auto"
+    bl_label = "Utilities: NURBS Path"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        layout = self.layout
+        global COONS_STORED_PATH_POINTS
+
+        box = layout.box()
+        col = box.column(align=True)
+        col.operator("coons.path_store_selection", icon='ADD', text="Store Selection (Edit)")
+        col.operator("coons.path_clear_selection", icon='TRASH', text="Clear List")
+
+        box.label(text=f"Stored Points: {len(COONS_STORED_PATH_POINTS)}")
+
+        col2 = layout.column()
+        col2.enabled = len(COONS_STORED_PATH_POINTS) >= 2
+        col2.operator("coons.path_create_nurbs", icon='CURVE_PATH', text="Create NURBS Path")
 
 
 # ==============================================================================
-# Registration
+# REGISTRATION
 # ==============================================================================
-
-classes = (
-    XLOFT_ProfileItem,
-    XLOFT_RailItem,
-    XLOFT_UL_profiles,
-    XLOFT_UL_rails,
-    XLOFT_OT_add_profile,
-    XLOFT_OT_delete_profile,
-    XLOFT_OT_move_profile,
-    XLOFT_OT_clear_profiles,
-    XLOFT_OT_add_rail,
-    XLOFT_OT_delete_rail,
-    XLOFT_OT_clear_rails,
-    XLOFT_OT_generate_surface,
-    XLOFT_PT_main_panel,
+CLASSES = (
+    CoonsPerfilItem,
+    CoonsRielItem,
+    COONS_UL_perfiles,
+    COONS_UL_rieles,
+    COONS_OT_preset_todoterreno,
+    COONS_OT_preset_defecto,
+    COONS_OT_desde_seleccion,
+    COONS_OT_reparar_malla,
+    COONS_OT_subdivide_simplify,
+    COONS_OT_path_store_selection,
+    COONS_OT_path_clear_selection,
+    COONS_OT_path_create_nurbs,
+    COONS_OT_add_perfil,
+    COONS_OT_del_perfil,
+    COONS_OT_clear_perfiles,
+    COONS_OT_move_perfil,
+    COONS_OT_add_riel,
+    COONS_OT_del_riel,
+    COONS_OT_clear_rieles,
+    COONS_OT_generar_avanzado,
+    VIEW3D_PT_coons_auto,
+    VIEW3D_PT_coons_avanzado,
+    VIEW3D_PT_coons_nurbs_path,
 )
 
 
 def register():
-    for cls in classes:
+    for cls in CLASSES:
         bpy.utils.register_class(cls)
 
-    bpy.types.Scene.xloft_profiles = bpy.props.CollectionProperty(type=XLOFT_ProfileItem)
-    bpy.types.Scene.xloft_profiles_index = bpy.props.IntProperty(default=0)
+    bpy.types.Scene.coons_auto_ecuacion_sup = bpy.props.EnumProperty(
+        name="Surface Equation",
+        description="Equation used to fill the interior of the patch",
+        items=[
+            ('COONS_BILINEAL', "Coons Bilinear ★ (Default)", "Classic bilinear Coons patch (default method)"),
+            ('LAPLACIANO', "Laplacian (∇² = 0)", "Minimal-tension harmonic surface for 2..N sides"),
+            ('BIARMONICO', "Biharmonic (∇⁴ = 0)", "Minimum-curvature elastic surface for 2..N sides (no center spike)"),
+        ],
+        default='COONS_BILINEAL',
+    )
+    bpy.types.Scene.coons_auto_ecuacion_borde = bpy.props.EnumProperty(
+        name="Boundary Equation",
+        description="Equation used to interpolate the boundary curves",
+        items=[
+            ('POLINOMICO', "Pure Polynomial ★ (Default)", "Vandermonde / least-squares polynomial (default method)"),
+            ('CATMULL_ROM', "Centripetal Catmull-Rom", "Passes through all real points without oscillating"),
+            ('SPLINE_CUBICA', "Natural Cubic Spline (C²)", "Smooth C² cubic interpolation through all points"),
+        ],
+        default='POLINOMICO',
+    )
+    bpy.types.Scene.coons_auto_modo_riel = bpy.props.EnumProperty(
+        name="Rail Mode",
+        description="How rails behave relative to the profiles",
+        items=[
+            ('AUTO', "Auto ★ (Touch or Guide)", "Snaps to rail if touching profile; acts as a relative guide if detached"),
+            ('GUIA', "Relative Guide (No Intersect)", "Keeps profiles fixed and copies rail curvature even when offset"),
+            ('EXACTO', "Exact Contact", "Forces the surface to pass through exact rail coordinates"),
+        ],
+        default='AUTO',
+    )
+    bpy.types.Scene.coons_auto_res_u = bpy.props.IntProperty(
+        name="U Resolution",
+        description="Vertices along U",
+        default=14, min=3, max=200,
+    )
+    bpy.types.Scene.coons_auto_res_v = bpy.props.IntProperty(
+        name="V Resolution",
+        description="Vertices along V",
+        default=14, min=2, max=200,
+    )
+    bpy.types.Scene.coons_auto_max_lados = bpy.props.IntProperty(
+        name="Max Sides (N)",
+        description="Maximum number of curves/sides allowed for the patch",
+        default=8, min=2, max=32,
+    )
+    bpy.types.Scene.coons_auto_iteraciones = bpy.props.IntProperty(
+        name="Solver Iterations",
+        description="Solver iterations used for large meshes",
+        default=80, min=5, max=1000,
+    )
+    bpy.types.Scene.coons_auto_max_pts = bpy.props.IntProperty(
+        name="Max Points",
+        description="Maximum sampled control points per open curve",
+        default=5, min=2, max=50,
+    )
+    bpy.types.Scene.coons_auto_grado = bpy.props.IntProperty(
+        name="Poly Degree",
+        description="Polynomial degree (if lower than points-1, smooths via least squares)",
+        default=4, min=1, max=20,
+    )
 
-    bpy.types.Scene.xloft_rails = bpy.props.CollectionProperty(type=XLOFT_RailItem)
-    bpy.types.Scene.xloft_rails_index = bpy.props.IntProperty(default=0)
-
-    bpy.types.Scene.xloft_cuts_v = bpy.props.IntProperty(
-        name="V Segments",
-        description="Number of subdivisions between each pair of Profiles",
-        default=10,
-        min=1,
-        max=64,
-    )
-    bpy.types.Scene.xloft_smooth = bpy.props.IntProperty(
-        name="Interior Smooth",
-        description="Laplacian smoothing iterations on interior vertices",
-        default=4,
-        min=0,
-        max=50,
-    )
-    bpy.types.Scene.xloft_tri_to_quad = bpy.props.BoolProperty(
-        name="Tris to Quads",
-        description="Convert adjacent triangles near profile seams to quads",
-        default=True,
-    )
+    bpy.types.Scene.coons_auto_perfiles = bpy.props.CollectionProperty(type=CoonsPerfilItem)
+    bpy.types.Scene.coons_auto_perfil_idx = bpy.props.IntProperty(default=0)
+    bpy.types.Scene.coons_auto_rieles = bpy.props.CollectionProperty(type=CoonsRielItem)
+    bpy.types.Scene.coons_auto_riel_idx = bpy.props.IntProperty(default=0)
 
 
 def unregister():
-    del bpy.types.Scene.xloft_profiles
-    del bpy.types.Scene.xloft_profiles_index
-    del bpy.types.Scene.xloft_rails
-    del bpy.types.Scene.xloft_rails_index
-    del bpy.types.Scene.xloft_cuts_v
-    del bpy.types.Scene.xloft_smooth
-    del bpy.types.Scene.xloft_tri_to_quad
+    del bpy.types.Scene.coons_auto_riel_idx
+    del bpy.types.Scene.coons_auto_rieles
+    del bpy.types.Scene.coons_auto_perfil_idx
+    del bpy.types.Scene.coons_auto_perfiles
 
-    for cls in reversed(classes):
+    del bpy.types.Scene.coons_auto_grado
+    del bpy.types.Scene.coons_auto_max_pts
+    del bpy.types.Scene.coons_auto_iteraciones
+    del bpy.types.Scene.coons_auto_max_lados
+    del bpy.types.Scene.coons_auto_res_v
+    del bpy.types.Scene.coons_auto_res_u
+    del bpy.types.Scene.coons_auto_modo_riel
+    del bpy.types.Scene.coons_auto_ecuacion_borde
+    del bpy.types.Scene.coons_auto_ecuacion_sup
+
+    for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
 
 
