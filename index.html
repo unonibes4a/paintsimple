@@ -3092,6 +3092,15 @@ class BrushDynamicsUI {
             value: this.brush.hardness,
             onChange: (v) => this.brush.set('hardness', v)
         });
+        const slEdgeAlpha = new UI.ConfigurableSlider({
+    label: 'Edge / Square',
+    min: 0.0,
+    max: 1.0,
+    step: 0.01,
+    value: this.brush.edgeAlpha ?? 0.0,
+    onChange: (v) => this.brush.set('edgeAlpha', v)
+});
+this.panel.append(slEdgeAlpha);
         this.panel.append(slHardness);
 
         const slSpacing = new UI.ConfigurableSlider({
@@ -7145,7 +7154,7 @@ class GiovanniColorPicker {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
 
-    render() {
+     render() {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
         if (!this.isVisible()) return;
 
@@ -7155,10 +7164,11 @@ class GiovanniColorPicker {
         if (x < 0 || y < 0 || x > this.canvas.width || y > this.canvas.height) return;
 
         const props = this.getBrushProps() || {};
-        const size = Math.max(2, props.size || 50);
-        const radius = size / 2;
+        const w = Math.max(2, props.width || props.size || 50);
+        const h = Math.max(2, props.height || props.size || 50);
         const angle = ((props.angle || 0) * Math.PI) / 180;
-        const img = props.stampImage;
+        const tip = props.tipCanvas || props.stampImage;
+        const edge = Math.max(0, Math.min(1, Number(props.edgeAlpha) || 0));
 
         const brushOpacity = props.opacity ?? 1;
         const finalOpacity = Math.max(0, Math.min(1, brushOpacity * this.opacityMultiplier));
@@ -7167,12 +7177,13 @@ class GiovanniColorPicker {
         this.ctx.translate(x, y);
         if (angle !== 0) this.ctx.rotate(angle);
 
-        if (img && (img.complete || img.width > 0)) {
+        if (tip && (tip.complete || tip.width > 0)) {
             this.ctx.save();
             this.ctx.globalAlpha = finalOpacity;
-            this.ctx.drawImage(img, -radius, -radius, size, size);
+            this.ctx.drawImage(tip, -w / 2, -h / 2, w, h);
             this.ctx.restore();
         } else {
+            const radius = Math.min(w, h) / 2;
             const hard = Math.max(0, Math.min(0.999, props.hardness ?? 0.5));
             const grad = this.ctx.createRadialGradient(0, 0, radius * hard, 0, 0, radius);
             grad.addColorStop(0, props.color || 'rgba(0, 0, 0, 0.4)');
@@ -7190,10 +7201,21 @@ class GiovanniColorPicker {
         if (this.borderOpacity > 0) {
             this.ctx.save();
             this.ctx.globalAlpha = this.borderOpacity;
+            const cornerR = (Math.min(w, h) / 2) * (1 - edge);
+
+            const traceBorder = () => {
+                this.ctx.beginPath();
+                if (this.ctx.roundRect) {
+                    this.ctx.roundRect(-w / 2, -h / 2, w, h, cornerR);
+                } else if (edge >= 0.5) {
+                    this.ctx.rect(-w / 2, -h / 2, w, h);
+                } else {
+                    this.ctx.arc(0, 0, Math.min(w, h) / 2, 0, Math.PI * 2);
+                }
+            };
 
             if (this.contrastColor) {
-                this.ctx.beginPath();
-                this.ctx.arc(0, 0, radius, 0, Math.PI * 2);
+                traceBorder();
                 this.ctx.lineWidth = this.borderWidth + 1.5;
                 this.ctx.strokeStyle = this.contrastColor;
                 this.ctx.setLineDash([]);
@@ -7201,8 +7223,7 @@ class GiovanniColorPicker {
             }
 
             if (this.borderWidth > 0) {
-                this.ctx.beginPath();
-                this.ctx.arc(0, 0, radius, 0, Math.PI * 2);
+                traceBorder();
                 this.ctx.lineWidth = this.borderWidth;
                 this.ctx.strokeStyle = this.borderColor;
                 this.ctx.setLineDash(this.dash);
@@ -7489,16 +7510,31 @@ class CadVectorEngine {
     }
 }
 
- class BrushTipRenderer {
+ 
+class BrushTipRenderer {
     constructor() {
         this.cacheCanvas = document.createElement('canvas');
         this.cacheCtx = this.cacheCanvas.getContext('2d', { willReadFrequently: true });
         this.lastConfigKey = "";
     }
-    renderTip({ size = 50, hardness = 0.5, color = '#ffffff', texture = null, blendMode = 'multiply' } = {}) {
+
+    renderTip({
+        size = 50,
+        hardness = 0.5,
+        edgeAlpha = 0.0,
+        color = '#ffffff',
+        texture = null,
+        textureVersion = 0,
+        blendMode = 'multiply'
+    } = {}) {
         const res = 256;
-        const configKey = `${size}_${hardness}_${color}_${blendMode}_${texture ? (texture.src || 'custom') : 'none'}`;
-        if (this.lastConfigKey === configKey && this.cacheCanvas.width === res) return this.cacheCanvas;
+        const hard = Math.max(0, Math.min(0.999, Number(hardness) || 0));
+        const edge = Math.max(0, Math.min(1.0, Number(edgeAlpha) || 0));
+
+        const configKey = `${hard}_${edge}_${color}_${blendMode}_${textureVersion}_${texture ? (texture.src || 'canvas') : 'none'}`;
+        if (this.lastConfigKey === configKey && this.cacheCanvas.width === res) {
+            return this.cacheCanvas;
+        }
         this.lastConfigKey = configKey;
 
         this.cacheCanvas.width = res;
@@ -7522,15 +7558,17 @@ class CadVectorEngine {
         const cr = rgb.r / 255;
         const cg = rgb.g / 255;
         const cb = rgb.b / 255;
-        const hard = Math.max(0, Math.min(0.999, hardness));
 
         for (let y = 0; y < res; y++) {
             for (let x = 0; x < res; x++) {
                 const idx = (y * res + x) * 4;
                 const dist = Math.hypot(x - cx, y - cy) / maxR;
+
                 let grad = 0;
                 if (dist <= hard) grad = 1;
                 else if (dist < 1) grad = 1 - (dist - hard) / (1 - hard);
+ 
+                const finalMask = grad + (1 - grad) * edge;
 
                 if (texture) {
                     if (blendMode === 'multiply') {
@@ -7548,13 +7586,17 @@ class CadVectorEngine {
                     d[idx + 2] = Math.round(rgb.b);
                 }
 
-                d[idx + 3] = Math.round(d[idx + 3] * grad);
+                d[idx + 3] = Math.round(d[idx + 3] * finalMask);
             }
         }
         ctx.putImageData(imgData, 0, 0);
         return this.cacheCanvas;
     }
 }
+
+
+
+
 class CanvasZoomManager {
     constructor({ container, target, onTransformChange = () => {} } = {}) {
         this.container = container;
@@ -7876,11 +7918,13 @@ class LayerStackEngine {
     }
 }
 
- class BrushSettingsEngine { 
+
+class BrushSettingsEngine {
     constructor({ onSettingsChange = () => {} } = {}) {
         this.size = 50;
         this.aspectRatio = 0.0;
         this.hardness = 0.5;
+        this.edgeAlpha = 0.0;
         this.opacity = 0.07;
         this.force = 100.0;
         this.angle = 0;
@@ -7890,26 +7934,43 @@ class LayerStackEngine {
         this.mainColor = '#ffffff';
         this.blendMode = 'multiply';
         this.stampImage = null;
+        this.stampVersion = 0;
         this.tipRenderer = new BrushTipRenderer();
         this.onSettingsChange = onSettingsChange;
     }
+
     set(key, val, silent = false) {
         this[key] = val;
+        if (key === 'stampImage') this.stampVersion++;
         if (!silent) this.onSettingsChange(key, val);
     }
+
     getStampDimensions() {
+        if (this.stampImage) {
+            const iw = this.stampImage.naturalWidth || this.stampImage.width || 1;
+            const ih = this.stampImage.naturalHeight || this.stampImage.height || 1;
+            if (iw >= ih) {
+                return { w: this.size, h: Math.max(1, this.size * (ih / iw)) };
+            }
+            return { w: Math.max(1, this.size * (iw / ih)), h: this.size };
+        }
         return { w: this.size, h: this.size };
     }
-    getTipCanvas() {
+
+     getTipCanvas() {
         return this.tipRenderer.renderTip({
             size: this.size,
             hardness: this.hardness,
+            edgeAlpha: this.edgeAlpha ?? 0.0,
             color: this.mainColor,
             texture: this.stampImage,
+            textureVersion: this.stampVersion || 0,
             blendMode: this.blendMode
         });
     }
 }
+
+
 class SelectionManager {
     constructor({ selectionCanvas, onSelectionChange = () => {} } = {}) {
         this.canvas = selectionCanvas;
@@ -8653,26 +8714,57 @@ drawInterpolatedStampDirectCombiando(ctx, x, y) {
     ctx.drawImage(tempCanvas, x0, y0);
     ctx.restore();
 }
-    drawInterpolatedStampDirect (ctx, x, y) {
+    drawInterpolatedStampDirect(ctx, x, y) {
     const dims = this.brush.getStampDimensions();
+    const tipCanvas = this.brush.getTipCanvas();
+    const rot = this.brush.randomRotation
+        ? Math.random() * Math.PI * 2
+        : (this.brush.angle * Math.PI) / 180;
 
     if (this.currentTool === 'clone') {
         if (!this.cloneSource || !this.cloneBuffer) return;
-        const sx = this.cloneSource.x + (x - this.startX);
-        const sy = this.cloneSource.y + (y - this.startY);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, dims.w / 2, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.drawImage(this.cloneBuffer, sx - dims.w / 2, sy - dims.h / 2, dims.w, dims.h, x - dims.w / 2, y - dims.h / 2, dims.w, dims.h);
-        ctx.restore();
+
+        const w = Math.max(1, Math.round(dims.w));
+        const h = Math.max(1, Math.round(dims.h));
+        const sx = this.cloneSource.x + (x - this.startX) - w / 2;
+        const sy = this.cloneSource.y + (y - this.startY) - h / 2;
+
+        if (!this._cloneStampCanvas) {
+            this._cloneStampCanvas = document.createElement('canvas');
+        }
+        this._cloneStampCanvas.width = w;
+        this._cloneStampCanvas.height = h;
+        const sctx = this._cloneStampCanvas.getContext('2d');
+        sctx.clearRect(0, 0, w, h);
+
+        const srcX = Math.max(0, sx);
+        const srcY = Math.max(0, sy);
+        const srcR = Math.min(this.cloneBuffer.width, sx + w);
+        const srcB = Math.min(this.cloneBuffer.height, sy + h);
+        const copyW = srcR - srcX;
+        const copyH = srcB - srcY;
+        if (copyW <= 0 || copyH <= 0) return;
+
+        // 1. Copia la región de origen al canvas temporal
+        sctx.globalCompositeOperation = 'source-over';
+        sctx.drawImage(
+            this.cloneBuffer,
+            srcX, srcY, copyW, copyH,
+            srcX - sx, srcY - sy, copyW, copyH
+        );
+
+        // 2. Recorta el alfa usando el tipCanvas (respeta edgeAlpha=0 circular o =1 cuadrada)
+        sctx.save();
+        sctx.globalCompositeOperation = 'destination-in';
+        sctx.translate(w / 2, h / 2);
+        if (rot !== 0) sctx.rotate(rot);
+        sctx.drawImage(tipCanvas, -w / 2, -h / 2, w, h);
+        sctx.restore();
+
+        // 3. Pinta el resultado ya enmascarado en la capa
+        ctx.drawImage(this._cloneStampCanvas, x - w / 2, y - h / 2);
         return;
     }
-
-    const tipCanvas = this.brush.getTipCanvas();
-    const rot = this.brush.randomRotation 
-        ? Math.random() * Math.PI * 2 
-        : (this.brush.angle * Math.PI) / 180;
 
     ctx.save();
     ctx.translate(x, y);
@@ -8680,7 +8772,7 @@ drawInterpolatedStampDirectCombiando(ctx, x, y) {
     ctx.drawImage(tipCanvas, -dims.w / 2, -dims.h / 2, dims.w, dims.h);
     ctx.restore();
 }
-    sampleColor(x, y) {
+sampleColor(x, y) {
         const ix = Math.floor(x);
         const iy = Math.floor(y);
         let sampled = null;
@@ -9025,6 +9117,8 @@ this.rightContainer.addPanel(this.colorPicker.element);;
         rEfectos.append(new UI.Button({ text: 'Gradient', variant: 'primary', onClick: () => this.app.abrirGradientes() }));
         rEfectos.append(new UI.Button({ text: 'create Brush', onClick: () => this.app.abrirBrushTipMaker() }));
         rEfectos.append(new UI.Button({ text: 'Brush Dinamic', onClick: () => this.app.abrirBrushDynamics() }));
+        rEfectos.append(new UI.Button({ text: 'Layer → Brush', variant: 'primary', onClick: () => this.app.usarCapaActivaComoBrocha() }));
+        rEfectos.append(new UI.Button({ text: 'Reset Brush', onClick: () => this.app.limpiarImagenBrocha() }));
         rEfectos.append(new UI.Button({ text: 'AI BG Cut', variant: 'primary', onClick: () => this.app.abrirBGRMPipeline() }));
         rEfectos.append(new UI.Button({ text: 'Pixel Art', onClick: () => this.app.abrirPixelArt() }));
         rEfectos.append(new UI.Button({ text: 'Curve', onClick: () => this.app.abrirCurvasRGBA() }));
@@ -9995,6 +10089,26 @@ this.app.ui.stage.addEventListener('pointerleave', () => {
         this.layers.createLayer('Fondo', this.defaultWidth, this.defaultHeight);
         requestAnimationFrame(() => this.ajustarCanvasACapaActiva());
     }
+    
+usarCapaActivaComoBrocha() {
+    const act = this.layers.getActiveLayer();
+    if (!act) return alert('No hay capa activa'); 
+    const snap = document.createElement('canvas');
+    snap.width = act.width;
+    snap.height = act.height;
+    snap.getContext('2d').drawImage(act.canvas, 0, 0);
+
+    this.brush.set('blendMode', 'normal', true);
+    this.brush.set('stampImage', snap);
+    this.ui.setHUD(`✓ Capa "${act.name}" usada como brocha (${act.width}x${act.height})`);
+}
+
+
+limpiarImagenBrocha() {
+    this.brush.set('blendMode', 'multiply', true);
+    this.brush.set('stampImage', null);
+    this.ui.setHUD('✓ Brocha restaurada');
+}
     resizeWorkspace(newW, newH, mode = 'crop') {
         const w = Math.max(1, Math.min(8192, parseInt(newW, 10)));
         const h = Math.max(1, Math.min(8192, parseInt(newH, 10)));
@@ -10130,14 +10244,21 @@ this.app.ui.stage.addEventListener('pointerleave', () => {
 const viewportEl = document.getElementById('viewport-transform');
  this.brushCursor = new BrushCursorOverlay({
     container: document.getElementById('viewport-transform'),
-    getBrushProps: () => ({
+    getBrushProps: () => {
+    const dims = this.brush.getStampDimensions();
+    return {
         size: this.brush.size,
+        width: dims.w,
+        height: dims.h,
         angle: this.brush.angle,
         stampImage: this.brush.stampImage,
+        tipCanvas: this.brush.getTipCanvas(),
+        edgeAlpha: this.brush.edgeAlpha ?? 0,
         color: this.brush.mainColor,
         opacity: this.brush.opacity,
         hardness: this.brush.hardness
-    }),
+    };
+},
     isVisible: () => ['brush', 'eraser', 'clone', 'stamp'].includes(this.tools.currentTool),
     opacityMultiplier: 0.27,
     borderOpacity: 0.9,
@@ -10180,18 +10301,18 @@ const viewportEl = document.getElementById('viewport-transform');
             }
         });
 
-        this.brush = new BrushSettingsEngine({
-            onSettingsChange: (k, v) => {
-                 if (k === 'size' && this.brushCursor) {
+       this.brush = new BrushSettingsEngine({
+    onSettingsChange: (k, v) => {
+        if (['size', 'hardness', 'edgeAlpha', 'stampImage', 'angle', 'opacity', 'blendMode', 'mainColor'].includes(k) && this.brushCursor) {
             this.brushCursor.render();
         }
-                if (k === 'mainColor' && this.ui?.colorPicker && !this.isInternalColorSync) {
-                    this.isInternalColorSync = true;
-                    this.ui.colorPicker.setHex(v);
-                    this.isInternalColorSync = false;
-                }
-            }
-        });
+        if (k === 'mainColor' && this.ui?.colorPicker && !this.isInternalColorSync) {
+            this.isInternalColorSync = true;
+            this.ui.colorPicker.setHex(v);
+            this.isInternalColorSync = false;
+        }
+    }
+});
 
         this.selection = new SelectionManager({ selectionCanvas });
         this.clipboard = new ClipboardManager();
