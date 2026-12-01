@@ -7154,7 +7154,7 @@ class GiovanniColorPicker {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
 
-     render() {
+      render() {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
         if (!this.isVisible()) return;
 
@@ -7175,31 +7175,82 @@ class GiovanniColorPicker {
 
         this.ctx.save();
         this.ctx.translate(x, y);
-        if (angle !== 0) this.ctx.rotate(angle);
 
-        if (tip && (tip.complete || tip.width > 0)) {
-            this.ctx.save();
-            this.ctx.globalAlpha = finalOpacity;
-            this.ctx.drawImage(tip, -w / 2, -h / 2, w, h);
-            this.ctx.restore();
+        if (props.isClone && props.cloneBuffer && props.cloneSource) {
+            const cw = Math.max(1, Math.round(w));
+            const ch = Math.max(1, Math.round(h));
+            const offsetX = props.isDrawing ? (x - props.startX) : 0;
+            const offsetY = props.isDrawing ? (y - props.startY) : 0;
+            const sx = props.cloneSource.x + offsetX - cw / 2;
+            const sy = props.cloneSource.y + offsetY - ch / 2;
+
+            if (!this._clonePreviewCanvas) {
+                this._clonePreviewCanvas = document.createElement('canvas');
+            }
+            this._clonePreviewCanvas.width = cw;
+            this._clonePreviewCanvas.height = ch;
+            const pctx = this._clonePreviewCanvas.getContext('2d');
+            pctx.clearRect(0, 0, cw, ch);
+
+            const srcX = Math.max(0, sx);
+            const srcY = Math.max(0, sy);
+            const srcR = Math.min(props.cloneBuffer.width, sx + cw);
+            const srcB = Math.min(props.cloneBuffer.height, sy + ch);
+            const copyW = srcR - srcX;
+            const copyH = srcB - srcY;
+
+            if (copyW > 0 && copyH > 0) {
+                pctx.drawImage(
+                    props.cloneBuffer,
+                    srcX, srcY, copyW, copyH,
+                    srcX - sx, srcY - sy, copyW, copyH
+                );
+
+                if (tip && (tip.complete || tip.width > 0)) {
+                    pctx.save();
+                    pctx.globalCompositeOperation = 'destination-in';
+                    pctx.translate(cw / 2, ch / 2);
+                    if (angle !== 0) pctx.rotate(angle);
+                    pctx.drawImage(tip, -cw / 2, -ch / 2, cw, ch);
+                    pctx.restore();
+                }
+
+                this.ctx.save();
+                this.ctx.globalAlpha = finalOpacity;
+                this.ctx.drawImage(this._clonePreviewCanvas, -w / 2, -h / 2, w, h);
+                this.ctx.restore();
+            }
         } else {
-            const radius = Math.min(w, h) / 2;
-            const hard = Math.max(0, Math.min(0.999, props.hardness ?? 0.5));
-            const grad = this.ctx.createRadialGradient(0, 0, radius * hard, 0, 0, radius);
-            grad.addColorStop(0, props.color || 'rgba(0, 0, 0, 0.4)');
-            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
             this.ctx.save();
-            this.ctx.globalAlpha = finalOpacity;
-            this.ctx.beginPath();
-            this.ctx.arc(0, 0, radius, 0, Math.PI * 2);
-            this.ctx.fillStyle = grad;
-            this.ctx.fill();
+            if (angle !== 0) this.ctx.rotate(angle);
+
+            if (tip && (tip.complete || tip.width > 0)) {
+                this.ctx.save();
+                this.ctx.globalAlpha = finalOpacity;
+                this.ctx.drawImage(tip, -w / 2, -h / 2, w, h);
+                this.ctx.restore();
+            } else {
+                const radius = Math.min(w, h) / 2;
+                const hard = Math.max(0, Math.min(0.999, props.hardness ?? 0.5));
+                const grad = this.ctx.createRadialGradient(0, 0, radius * hard, 0, 0, radius);
+                grad.addColorStop(0, props.color || 'rgba(0, 0, 0, 0.4)');
+                grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+                this.ctx.save();
+                this.ctx.globalAlpha = finalOpacity;
+                this.ctx.beginPath();
+                this.ctx.arc(0, 0, radius, 0, Math.PI * 2);
+                this.ctx.fillStyle = grad;
+                this.ctx.fill();
+                this.ctx.restore();
+            }
+
             this.ctx.restore();
         }
 
         if (this.borderOpacity > 0) {
             this.ctx.save();
+            if (angle !== 0) this.ctx.rotate(angle);
             this.ctx.globalAlpha = this.borderOpacity;
             const cornerR = (Math.min(w, h) / 2) * (1 - edge);
 
@@ -7243,6 +7294,8 @@ class GiovanniColorPicker {
 
         this.ctx.restore();
     }
+
+
 }
 
 const MathCad = {
@@ -10255,12 +10308,18 @@ const viewportEl = document.getElementById('viewport-transform');
         tipCanvas: this.brush.getTipCanvas(),
         edgeAlpha: this.brush.edgeAlpha ?? 0,
         color: this.brush.mainColor,
-        opacity: this.brush.opacity,
-        hardness: this.brush.hardness
+        opacity: 1,
+        hardness: this.brush.hardness,
+        isClone: this.tools.currentTool === 'clone',
+        cloneBuffer: this.tools.cloneBuffer,
+        cloneSource: this.tools.cloneSource,
+        isDrawing: this.tools.isDrawing,
+        startX: this.tools.startX,
+        startY: this.tools.startY
     };
 },
     isVisible: () => ['brush', 'eraser', 'clone', 'stamp'].includes(this.tools.currentTool),
-    opacityMultiplier: 0.12,
+    opacityMultiplier: 0.2,
     borderOpacity: 0.9,
     borderWidth: 1,         
     dash: [4, 4],      
