@@ -9,6 +9,12 @@
  
       <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/ort.min.js"></script>
         <scripts  src="https://evanw.github.io/glfx.js/glfx.js"></scripts>
+
+<script>
+         
+</script>
+
+
     <script >
         
 class BaseShapeGenerator {
@@ -3107,6 +3113,20 @@ class BrushDynamicsUI {
 
         this.buildUI();
     }
+     imgToBrush(img){
+   this.originalRawImage = img;
+     this.applyImageMode2(img);
+ const hud = document.getElementById('hud');
+   
+     if (hud) hud.textContent = 'load img brush';
+    }
+    imgLoadBrush(img){
+   this.originalRawImage = img;
+     this.applyImageMode2(img);
+ const hud = document.getElementById('hud');
+     
+     if (hud) hud.textContent = 'load img brush';
+    }
 
     buildUI() {
         const fileInput = document.createElement('input');
@@ -3118,10 +3138,7 @@ class BrushDynamicsUI {
             if (!file) return;
             const img = new Image();
             img.onload = () => {
-                this.originalRawImage = img;
-                this.applyImageMode();
-                const hud = document.getElementById('hud');
-                if (hud) hud.textContent = 'Imagen cargada como brocha';
+              this.  imgLoadBrush(img)
             };
             img.src = URL.createObjectURL(file);
         });
@@ -3243,8 +3260,45 @@ this.panel.append(slEdgeAlpha);
         });
         this.panel.append(slForce);
     }
+     applyImageMode2(img) {
+ 
+        if (!img) return;
 
-    applyImageMode() {
+        if (!this.isGrayscale) {
+            this.brush.stampImage =  img;
+            return;
+        }
+img
+        const w =  img.naturalWidth ||  img.width;
+        const h =  img.naturalHeight ||  img.height;
+
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = w;
+        offCanvas.height = h;
+        const offCtx = offCanvas.getContext('2d');
+        offCtx.drawImage( img, 0, 0, w, h);
+
+        const imgData = offCtx.getImageData(0, 0, w, h);
+        const data = imgData.data;
+
+        for (let i = 0; i < data.length; i += 4) {
+            const gray = Math.round(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+            data[i] = gray;
+            data[i + 1] = gray;
+            data[i + 2] = gray;
+        }
+
+        offCtx.putImageData(imgData, 0, 0);
+
+        const processedImg = new Image();
+        processedImg.onload = () => {
+            this.brush.stampImage = processedImg;
+        };
+        processedImg.src = offCanvas.toDataURL('image/png');
+    }
+
+    applyImageMode(originalRawImage) {
+ 
         if (!this.originalRawImage) return;
 
         if (!this.isGrayscale) {
@@ -10264,13 +10318,31 @@ this.app.ui.stage.addEventListener('pointerleave', () => {
         this.ui = new ApplicationUI(this);
 
      
-        this.effects = new EffectsManager(this);
+        this.effects = new EffectsManager(this);      
+        this.brushDynamicsUI =this.effects.brushDynamicsUI;
         this.input = new InputController(this);
 
    
         this.syncInteractiveCanvases(this.defaultWidth, this.defaultHeight);
         this.layers.createLayer('Fondo', this.defaultWidth, this.defaultHeight);
         requestAnimationFrame(() => this.ajustarCanvasACapaActiva());
+    }
+    notify=(text,time)=>{
+                 new FloatingNotification({
+                text: text,
+                duration: time || 4000,
+                ledSize: 4,
+                ledColor: '#4daafc',
+                onShow: (instance) => {
+                 
+                },
+                onClick: (instance) => {
+            
+                },
+                onClose: (instance) => {
+              
+                }
+            });
     }
     
 usarCapaActivaComoBrocha() {
@@ -10280,10 +10352,9 @@ usarCapaActivaComoBrocha() {
     snap.width = act.width;
     snap.height = act.height;
     snap.getContext('2d').drawImage(act.canvas, 0, 0);
-
-    this.brush.set('blendMode', 'normal', true);
-    this.brush.set('stampImage', snap);
-    this.ui.setHUD(`✓ Capa "${act.name}" usada como brocha (${act.width}x${act.height})`);
+    this.brushDynamicsUI.imgToBrush(snap);
+    this.notify(`Capa "${act.name}"layer used as a brush (${act.width}x${act.height})`, 4000); 
+    this.ui.setHUD(`✓ Capa "${act.name}" layer used as a brusha (${act.width}x${act.height})`);
 }
 
 
@@ -10451,7 +10522,7 @@ limpiarImagenBrocha() {
                 };
             },
             isVisible: () => ['brush', 'eraser', 'clone', 'stamp'].includes(this.tools.currentTool),
-            opacityMultiplier: 0.27,
+            opacityMultiplier: 0.07,
             borderOpacity: 0.9,
             borderWidth: 1,
             dash: [4, 4],
