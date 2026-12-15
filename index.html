@@ -1832,13 +1832,9 @@ class BrushTipCreator {
         this.ctx.save();
         this.ctx.translate(x, y);
 
-        if (props.isClone && props.cloneBuffer && props.cloneSource) {
+        if (props.isClone && props.cloneBuffer) {
             const cw = Math.max(1, Math.round(w));
             const ch = Math.max(1, Math.round(h));
-            const offsetX = props.isDrawing ? (x - props.startX) : 0;
-            const offsetY = props.isDrawing ? (y - props.startY) : 0;
-            const sx = props.cloneSource.x + offsetX - cw / 2;
-            const sy = props.cloneSource.y + offsetY - ch / 2;
 
             if (!this._clonePreviewCanvas) {
                 this._clonePreviewCanvas = document.createElement('canvas');
@@ -1848,41 +1844,28 @@ class BrushTipCreator {
             const pctx = this._clonePreviewCanvas.getContext('2d');
             pctx.clearRect(0, 0, cw, ch);
 
-            const srcX = Math.max(0, sx);
-            const srcY = Math.max(0, sy);
-            const srcR = Math.min(props.cloneBuffer.width, sx + cw);
-            const srcB = Math.min(props.cloneBuffer.height, sy + ch);
-            const copyW = srcR - srcX;
-            const copyH = srcB - srcY;
+            pctx.drawImage(props.cloneBuffer, 0, 0, props.cloneBuffer.width, props.cloneBuffer.height, 0, 0, cw, ch);
 
-            if (copyW > 0 && copyH > 0) {
-                pctx.drawImage(
-                    props.cloneBuffer,
-                    srcX, srcY, copyW, copyH,
-                    srcX - sx, srcY - sy, copyW, copyH
-                );
-
-                pctx.save();
-                pctx.globalCompositeOperation = 'destination-in';
-                if (tip && (tip.complete || tip.width > 0)) {
-                    pctx.drawImage(tip, 0, 0, cw, ch);
-                } else {
-                    const r = Math.min(cw, ch) / 2;
-                    const hard = Math.max(0, Math.min(0.999, props.hardness ?? 0.5));
-                    const g = pctx.createRadialGradient(cw / 2, ch / 2, r * hard, cw / 2, ch / 2, r);
-                    g.addColorStop(0, 'rgba(255,255,255,1)');
-                    g.addColorStop(1, `rgba(255,255,255,${posEdge})`);
-                    pctx.fillStyle = g;
-                    pctx.fillRect(0, 0, cw, ch);
-                }
-                pctx.restore();
-
-                this.ctx.save();
-                if (angle !== 0) this.ctx.rotate(angle);
-                this.ctx.globalAlpha = finalOpacity;
-                this.ctx.drawImage(this._clonePreviewCanvas, -w / 2, -h / 2, w, h);
-                this.ctx.restore();
+            pctx.save();
+            pctx.globalCompositeOperation = 'destination-in';
+            if (tip && (tip.complete || tip.width > 0)) {
+                pctx.drawImage(tip, 0, 0, cw, ch);
+            } else {
+                const r = Math.min(cw, ch) / 2;
+                const hard = Math.max(0, Math.min(0.999, props.hardness ?? 0.5));
+                const g = pctx.createRadialGradient(cw / 2, ch / 2, r * hard, cw / 2, ch / 2, r);
+                g.addColorStop(0, 'rgba(255,255,255,1)');
+                g.addColorStop(1, `rgba(255,255,255,${edge})`);
+                pctx.fillStyle = g;
+                pctx.fillRect(0, 0, cw, ch);
             }
+            pctx.restore();
+
+            this.ctx.save();
+            if (angle !== 0) this.ctx.rotate(angle);
+            this.ctx.globalAlpha = finalOpacity;
+            this.ctx.drawImage(this._clonePreviewCanvas, -w / 2, -h / 2, w, h);
+            this.ctx.restore();
         } else {
             this.ctx.save();
             if (angle !== 0) this.ctx.rotate(angle);
@@ -3259,6 +3242,15 @@ this.panel.append(slEdgeAlpha);
             onChange: (v) => this.brush.set('force', v)
         });
         this.panel.append(slForce);
+        const slSmear = new UI.ConfigurableSlider({
+            label: 'Smear Strength',
+            min: 0.05,
+            max: 1.0,
+            step: 0.01,
+            value: this.brush.smearStrength,
+            onChange: (v) => this.brush.set('smearStrength', v)
+        });
+        this.panel.append(slSmear);
     }
      applyImageMode2(img) {
  
@@ -6283,7 +6275,7 @@ class BgRemoveUINoc {
     <div class="ctx-item" id="ctx-copy" style="display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; cursor: pointer; transition: background 0.15s, color 0.15s;">
         <span style="display: inline-flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-            Copy Piece
+            Copy 
         </span>
         <span class="ctx-shortcut" style="font-size: 11px; opacity: 0.7; margin-left: 16px;">Ctrl+C</span>
     </div>
@@ -6291,7 +6283,7 @@ class BgRemoveUINoc {
     <div class="ctx-item" id="ctx-cut" style="display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; cursor: pointer; transition: background 0.15s, color 0.15s;">
         <span style="display: inline-flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M9.64 7.64c.23-.5.36-1.05.36-1.64 0-2.21-1.79-4-4-4S2 3.79 2 6s1.79 4 4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36C7.14 14.13 6.59 14 6 14c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm0 12c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm6-7.5c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zM19 3l-6 6 2 2 7-7V3h-3z"/></svg>
-            Cut Piece
+            Cut 
         </span>
         <span class="ctx-shortcut" style="font-size: 11px; opacity: 0.7; margin-left: 16px;">Ctrl+X</span>
     </div>
@@ -6327,7 +6319,7 @@ class BgRemoveUINoc {
     <div class="ctx-item" id="ctx-fit-piece" style="display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; cursor: pointer; transition: background 0.15s, color 0.15s;">
         <span style="display: inline-flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-            View Only This Piece
+            View Only This  
         </span>
         <span class="ctx-shortcut" style="font-size: 11px; opacity: 0.7; margin-left: 16px;">Q</span>
     </div>
@@ -7814,6 +7806,7 @@ class CadVectorEngine {
         this.angle = 0;
         this.randomRotation = false;
         this.spacing = 15.0;
+        this.smearStrength = 0.55;
         this.fillShape = false;
         this.mainColor = '#ffffff';
         this.blendMode = 'multiply';
@@ -8492,6 +8485,8 @@ class ToolManager {
         this.polyPoints = [];
         this.lastPolyClickTime = 0;
         this.moveSnapshotCanvas = null;
+        this.smearBuffer = null;
+        this._smearTipCanvas = null;
     }
     miCombinacionPersonalizada(layerData, stampData, w, h,outImagendata) {
  
@@ -8564,111 +8559,142 @@ class ToolManager {
         if (this.selection) this.selection.clear();
     }
    pointerDown(x, y, e) {
-    if (this.currentTool === 'cad' && this.cad) {
-        this.cad.handlePointerDown(x, y, e);
-        return;
-    }
+        if (this.currentTool === 'cad' && this.cad) {
+            this.cad.handlePointerDown(x, y, e);
+            return;
+        }
 
-    if (e.button === 2) return;
+        if (e.button === 2) return;
 
-    if (this.currentTool === 'poly') {
-        const now = performance.now();
-        const isDoubleClick = (now - this.lastPolyClickTime < 320) || e.detail === 2;
-        this.lastPolyClickTime = now;
+        if (this.currentTool === 'poly') {
+            const now = performance.now();
+            const isDoubleClick = (now - this.lastPolyClickTime < 320) || e.detail === 2;
+            this.lastPolyClickTime = now;
 
-        if (this.polyPoints.length >= 3) {
-            const d = Math.hypot(x - this.polyPoints[0].x, y - this.polyPoints[0].y);
-            if (d < 15 || isDoubleClick) {
-                this.finishPolySelection();
-                return;
+            if (this.polyPoints.length >= 3) {
+                const d = Math.hypot(x - this.polyPoints[0].x, y - this.polyPoints[0].y);
+                if (d < 15 || isDoubleClick) {
+                    this.finishPolySelection();
+                    return;
+                }
             }
+            this.polyPoints.push({ x, y });
+            this.selection.drawMarchingAnts(this.polyPoints);
+            return;
         }
-        this.polyPoints.push({ x, y });
-        this.selection.drawMarchingAnts(this.polyPoints);
-        return;
-    }
 
-    if (this.currentTool === 'fill') {
+        if (this.currentTool === 'fill') {
+            const layer = this.layers.getActiveLayer();
+            if (layer) {
+                this.onStrokeStart(layer);
+                const filled = FloodFillTool.fill(layer, x, y, this.brush.mainColor, this.brush.opacity, 15, this.selection);
+                if (filled) this.onStrokeFinished(layer);
+            }
+            return;
+        }
+
+        if (e.altKey && this.currentTool === 'clone') {
+            this.fijarOrigenClonacion(x, y);
+            return;
+        }
+
+        if (e.button !== 0) return;
         const layer = this.layers.getActiveLayer();
-        if (layer) { 
-            this.onStrokeStart(layer); 
-            const filled = FloodFillTool.fill(layer, x, y, this.brush.mainColor, this.brush.opacity, 15, this.selection);
-            if (filled) this.onStrokeFinished(layer);
+        if (!layer) return;
+
+        if (['brush', 'eraser', 'clone', 'stamp', 'smear', 'move'].includes(this.currentTool)) {
+            this.onStrokeStart(layer);
         }
-        return;
+
+        this.isDrawing = true;
+        this.startX = x;
+        this.startY = y;
+        this.lastX = x;
+        this.lastY = y;
+        this.distAccum = 0;
+
+        if (this.currentTool === 'move') {
+            this.moveSnapshotCanvas = document.createElement('canvas');
+            this.moveSnapshotCanvas.width = layer.width;
+            this.moveSnapshotCanvas.height = layer.height;
+            this.moveSnapshotCanvas.getContext('2d').drawImage(layer.canvas, 0, 0);
+            return;
+        }
+
+        if (this.currentTool === 'eyedropper') {
+            this.sampleColor(x, y);
+            this.isDrawing = false;
+            if (this.colorPicker) {
+                this.colorPicker.setEyedropperActive(false);
+            }
+            return;
+        }
+
+        if (this.currentTool === 'lasso') {
+            this.lassoPoints = [{ x, y }];
+            return;
+        }
+
+        if (this.currentTool === 'rectSelect') {
+            this.selection.clear();
+            return;
+        }
+
+        if (this.currentTool === 'smear') {
+            const dims = this.brush.getStampDimensions();
+            const w = Math.max(1, Math.round(dims.w));
+            const h = Math.max(1, Math.round(dims.h));
+            if (!this.smearBuffer) {
+                this.smearBuffer = document.createElement('canvas');
+            }
+            this.smearBuffer.width = w;
+            this.smearBuffer.height = h;
+            const sctx = this.smearBuffer.getContext('2d', { willReadFrequently: true });
+            sctx.clearRect(0, 0, w, h);
+            const sx = Math.round(x - w / 2);
+            const sy = Math.round(y - h / 2);
+            const imgData = layer.ctx.getImageData(sx, sy, w, h);
+            sctx.putImageData(imgData, 0, 0);
+            return;
+        }
+
+        if (['brush', 'eraser', 'clone', 'stamp'].includes(this.currentTool)) {
+            layer.ctx.save();
+            this.selection.applyClipping(layer.ctx);
+            layer.ctx.globalCompositeOperation = (this.currentTool === 'eraser') ? 'destination-out' : 'source-over';
+            layer.ctx.globalAlpha = this.brush.opacity * (this.brush.force / 100);
+            this.drawInterpolatedStampDirect(layer.ctx, x, y);
+            layer.ctx.restore();
+        }
     }
 
-    if (e.altKey && this.currentTool === 'clone') {
-        this.fijarOrigenClonacion(x, y);
-        return;
-    }
-
-    if (e.button !== 0) return;
-    const layer = this.layers.getActiveLayer();
-    if (!layer) return;
-
-    if (['brush', 'eraser', 'clone', 'stamp', 'move'].includes(this.currentTool)) {
-        this.onStrokeStart(layer);
-    }
-
-    this.isDrawing = true;
-    this.startX = x;
-    this.startY = y;
-    this.lastX = x;
-    this.lastY = y;
-    this.distAccum = 0;
-
-    if (this.currentTool === 'move') {
-        this.moveSnapshotCanvas = document.createElement('canvas');
-        this.moveSnapshotCanvas.width = layer.width;
-        this.moveSnapshotCanvas.height = layer.height;
-        this.moveSnapshotCanvas.getContext('2d').drawImage(layer.canvas, 0, 0);
-        return;
-    }
-if (this.currentTool === 'eyedropper') {
-    this.sampleColor(x, y);
-    this.isDrawing = false;
-    
- 
-    if (this.colorPicker) {
-        this.colorPicker.setEyedropperActive(false);
-    }
-    return;
-}
-
-    if (this.currentTool === 'lasso') {
-        this.lassoPoints = [{ x, y }];
-        return;
-    }
-
-    if (this.currentTool === 'rectSelect') {
-        this.selection.clear();
-        return;
-    }
-
-    if (['brush', 'eraser', 'clone', 'stamp'].includes(this.currentTool)) {
-        layer.ctx.save();
-        this.selection.applyClipping(layer.ctx);
-        layer.ctx.globalCompositeOperation = (this.currentTool === 'eraser') ? 'destination-out' : 'source-over';
-        layer.ctx.globalAlpha = this.brush.opacity * (this.brush.force / 100);
-        this.drawInterpolatedStampDirect(layer.ctx, x, y);
-        layer.ctx.restore();
-    }
-}
-   
-    fijarOrigenClonacion(x, y) {
+ fijarOrigenClonacion(x, y) {
         const active = this.layers.getActiveLayer();
-        if (active) {
-            this.cloneSource = { x, y };
+        if (!active) return;
+
+        const dims = this.brush.getStampDimensions();
+        const w = Math.max(1, Math.round(dims.w));
+        const h = Math.max(1, Math.round(dims.h));
+
+        this.cloneSource = { x, y };
+        if (!this.cloneBuffer) {
             this.cloneBuffer = document.createElement('canvas');
-            this.cloneBuffer.width = active.width;
-            this.cloneBuffer.height = active.height;
-            this.cloneBuffer.getContext('2d').drawImage(active.canvas, 0, 0);
-            const hud = document.getElementById('hud');
-            if (hud) hud.textContent = `✓ Origen de clonación fijado en (${Math.round(x)}, ${Math.round(y)})`;
         }
+        this.cloneBuffer.width = w;
+        this.cloneBuffer.height = h;
+        const cctx = this.cloneBuffer.getContext('2d');
+        cctx.clearRect(0, 0, w, h);
+
+        const sx = Math.round(x - w / 2);
+        const sy = Math.round(y - h / 2);
+        const imgData = active.ctx.getImageData(sx, sy, w, h);
+        cctx.putImageData(imgData, 0, 0);
+
+        const hud = document.getElementById('hud');
+        if (hud) hud.textContent = `✓ Textura clonada (${w}x${h} px) desde (${Math.round(x)}, ${Math.round(y)})`;
     }
-    pointerMove(x, y) {
+   
+     pointerMove(x, y) {
         if (this.currentTool === 'cad') {
             if (this.cad) this.cad.handlePointerMove(x, y);
             return;
@@ -8692,6 +8718,8 @@ if (this.currentTool === 'eyedropper') {
             layer.ctx.globalAlpha = this.brush.opacity * (this.brush.force / 100);
             this.drawContinuousStroke(layer.ctx, this.lastX, this.lastY, x, y);
             layer.ctx.restore();
+        } else if (this.currentTool === 'smear') {
+            this.drawContinuousStroke(layer.ctx, this.lastX, this.lastY, x, y);
         } else if (this.currentTool === 'move') {
             if (this.moveSnapshotCanvas) {
                 layer.ctx.clearRect(0, 0, layer.width, layer.height);
@@ -8711,31 +8739,32 @@ if (this.currentTool === 'eyedropper') {
     }
 
     pointerUp(x, y) {
-    if (this.currentTool === 'cad' && this.cad) {
-        this.cad.handlePointerUp();
-        return;
-    }
-    if (this.currentTool === 'poly') return;
-
-    if (!this.isDrawing) return;
-    this.isDrawing = false;
-    this.distAccum = 0;
-    this.moveSnapshotCanvas = null;
-
-    const layer = this.layers.getActiveLayer();
-    if (this.currentTool === 'rectSelect') {
-        if (Math.abs(x - this.startX) <= 2 && Math.abs(y - this.startY) <= 2) {
-            this.selection.clear();
+        if (this.currentTool === 'cad' && this.cad) {
+            this.cad.handlePointerUp();
+            return;
         }
-        return;
-    }
+        if (this.currentTool === 'poly') return;
 
-    if (this.currentTool === 'lasso') {
-        return;
-    }
+        if (!this.isDrawing) return;
+        this.isDrawing = false;
+        this.distAccum = 0;
+        this.moveSnapshotCanvas = null;
+        this.smearBuffer = null;
 
-    if (layer) this.onStrokeFinished(layer);
-}
+        const layer = this.layers.getActiveLayer();
+        if (this.currentTool === 'rectSelect') {
+            if (Math.abs(x - this.startX) <= 2 && Math.abs(y - this.startY) <= 2) {
+                this.selection.clear();
+            }
+            return;
+        }
+
+        if (this.currentTool === 'lasso') {
+            return;
+        }
+
+        if (layer) this.onStrokeFinished(layer);
+    }
 
 
     finishPolySelection() {
@@ -8748,13 +8777,22 @@ if (this.currentTool === 'eyedropper') {
             this.selection.clear();
         }
     }
-    drawContinuousStroke(ctx, x1, y1, x2, y2) {
+   drawContinuousStroke(ctx, x1, y1, x2, y2) {
         const dist = Math.hypot(x2 - x1, y2 - y1);
-        const step = Math.max(1, this.brush.size * (Math.max(1, this.brush.spacing) / 100));
+        const stepFactor = (this.currentTool === 'smear') ? Math.min(10, Math.max(1, this.brush.spacing)) : Math.max(1, this.brush.spacing);
+        const step = Math.max(1, this.brush.size * (stepFactor / 100));
+
+        const stampFn = (px, py) => {
+            if (this.currentTool === 'smear') {
+                this.drawSmearStamp(ctx, px, py);
+            } else {
+                this.drawInterpolatedStampDirect(ctx, px, py);
+            }
+        };
 
         if (dist === 0) {
             if (this.distAccum >= step) {
-                this.drawInterpolatedStampDirect(ctx, x2, y2);
+                stampFn(x2, y2);
                 this.distAccum = 0;
             }
             return;
@@ -8765,12 +8803,109 @@ if (this.currentTool === 'eyedropper') {
             const n = Math.floor(this.distAccum / step);
             for (let i = 1; i <= n; i++) {
                 const t = Math.min(1.0, (step * i) / dist);
-                this.drawInterpolatedStampDirect(ctx, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+                stampFn(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
             }
             this.distAccum %= step;
         }
     }
-    
+
+ drawSmearStamp(ctx, x, y) {
+        if (!this.smearBuffer) return;
+
+        const dims = this.brush.getStampDimensions();
+        const w = Math.max(1, Math.round(dims.w));
+        const h = Math.max(1, Math.round(dims.h));
+
+        if (this.smearBuffer.width !== w || this.smearBuffer.height !== h) {
+            const resized = document.createElement('canvas');
+            resized.width = w;
+            resized.height = h;
+            resized.getContext('2d').drawImage(this.smearBuffer, 0, 0, w, h);
+            this.smearBuffer = resized;
+        }
+
+        const sx = Math.round(x - w / 2);
+        const sy = Math.round(y - h / 2);
+
+        const tipCanvas = this.brush.getTipCanvas();
+        const rot = this.brush.randomRotation
+            ? Math.random() * Math.PI * 2
+            : (this.brush.angle * Math.PI) / 180;
+
+        if (!this._smearTipCanvas) {
+            this._smearTipCanvas = document.createElement('canvas');
+        }
+        this._smearTipCanvas.width = w;
+        this._smearTipCanvas.height = h;
+        const mctx = this._smearTipCanvas.getContext('2d', { willReadFrequently: true });
+        mctx.clearRect(0, 0, w, h);
+        mctx.save();
+        mctx.translate(w / 2, h / 2);
+        if (rot !== 0) mctx.rotate(rot);
+        mctx.drawImage(tipCanvas, -w / 2, -h / 2, w, h);
+        mctx.restore();
+
+        const maskData = mctx.getImageData(0, 0, w, h).data;
+        const layerImg = ctx.getImageData(sx, sy, w, h);
+        const layerData = layerImg.data;
+        const sctx = this.smearBuffer.getContext('2d', { willReadFrequently: true });
+        const carryImg = sctx.getImageData(0, 0, w, h);
+        const carryData = carryImg.data;
+
+        let selData = null;
+        if (this.selection && this.selection.hasSelection) {
+            selData = this.selection.maskCtx.getImageData(sx, sy, w, h).data;
+        }
+
+        const strength = Math.max(0.05, Math.min(1.0, Number(this.brush.smearStrength) || 0.55));
+        const pickup = Math.max(0.05, 1.0 - strength * 0.85);
+
+        for (let i = 0; i < layerData.length; i += 4) {
+            if (selData && selData[i + 3] === 0) continue;
+
+            const maskAlpha = maskData[i + 3] / 255;
+            if (maskAlpha <= 0) continue;
+
+            const mix = maskAlpha * strength;
+            const lA = layerData[i + 3] / 255;
+            const cA = carryData[i + 3] / 255;
+
+            const lR = layerData[i];
+            const lG = layerData[i + 1];
+            const lB = layerData[i + 2];
+
+            const cR = carryData[i];
+            const cG = carryData[i + 1];
+            const cB = carryData[i + 2];
+
+            const outA = lA * (1 - mix) + cA * mix;
+            if (outA > 0.001) {
+                layerData[i]     = Math.round((lR * lA * (1 - mix) + cR * cA * mix) / outA);
+                layerData[i + 1] = Math.round((lG * lA * (1 - mix) + cG * cA * mix) / outA);
+                layerData[i + 2] = Math.round((lB * lA * (1 - mix) + cB * cA * mix) / outA);
+                layerData[i + 3] = Math.round(outA * 255);
+            } else {
+                layerData[i + 3] = 0;
+            }
+
+            const pMix = maskAlpha * pickup;
+            const newCA = cA * (1 - pMix) + lA * pMix;
+            if (newCA > 0.001) {
+                carryData[i]     = Math.round((cR * cA * (1 - pMix) + lR * lA * pMix) / newCA);
+                carryData[i + 1] = Math.round((cG * cA * (1 - pMix) + lG * lA * pMix) / newCA);
+                carryData[i + 2] = Math.round((cB * cA * (1 - pMix) + lB * lA * pMix) / newCA);
+                carryData[i + 3] = Math.round(newCA * 255);
+            } else {
+                carryData[i + 3] = 0;
+            }
+        }
+
+        ctx.putImageData(layerImg, sx, sy);
+        sctx.putImageData(carryImg, 0, 0);
+    }
+
+
+
     drawInterpolatedStampDirectmal(ctx, x, y) {
     const dims = this.brush.getStampDimensions();
 
@@ -8950,7 +9085,7 @@ drawInterpolatedStampDirectCombiando(ctx, x, y) {
     ctx.drawImage(tempCanvas, x0, y0);
     ctx.restore();
 }
-   drawInterpolatedStampDirect(ctx, x, y) {
+    drawInterpolatedStampDirect(ctx, x, y) {
         const dims = this.brush.getStampDimensions();
         const tipCanvas = this.brush.getTipCanvas();
         const rot = this.brush.randomRotation
@@ -8958,12 +9093,10 @@ drawInterpolatedStampDirectCombiando(ctx, x, y) {
             : (this.brush.angle * Math.PI) / 180;
 
         if (this.currentTool === 'clone') {
-            if (!this.cloneSource || !this.cloneBuffer) return;
+            if (!this.cloneBuffer) return;
 
             const w = Math.max(1, Math.round(dims.w));
             const h = Math.max(1, Math.round(dims.h));
-            const sx = this.cloneSource.x + (x - this.startX) - w / 2;
-            const sy = this.cloneSource.y + (y - this.startY) - h / 2;
 
             if (!this._cloneStampCanvas) {
                 this._cloneStampCanvas = document.createElement('canvas');
@@ -8973,20 +9106,8 @@ drawInterpolatedStampDirectCombiando(ctx, x, y) {
             const sctx = this._cloneStampCanvas.getContext('2d');
             sctx.clearRect(0, 0, w, h);
 
-            const srcX = Math.max(0, sx);
-            const srcY = Math.max(0, sy);
-            const srcR = Math.min(this.cloneBuffer.width, sx + w);
-            const srcB = Math.min(this.cloneBuffer.height, sy + h);
-            const copyW = srcR - srcX;
-            const copyH = srcB - srcY;
-            if (copyW <= 0 || copyH <= 0) return;
-
             sctx.globalCompositeOperation = 'source-over';
-            sctx.drawImage(
-                this.cloneBuffer,
-                srcX, srcY, copyW, copyH,
-                srcX - sx, srcY - sy, copyW, copyH
-            );
+            sctx.drawImage(this.cloneBuffer, 0, 0, this.cloneBuffer.width, this.cloneBuffer.height, 0, 0, w, h);
 
             sctx.save();
             sctx.globalCompositeOperation = 'destination-in';
@@ -9007,8 +9128,6 @@ drawInterpolatedStampDirectCombiando(ctx, x, y) {
         ctx.drawImage(tipCanvas, -dims.w / 2, -dims.h / 2, dims.w, dims.h);
         ctx.restore();
     }
-
-
 sampleColor(x, y) {
         const ix = Math.floor(x);
         const iy = Math.floor(y);
@@ -9206,6 +9325,7 @@ class ApplicationUI {
         this.app.brushCursor.render();
     }});
         crearSliderPuro('Opaxity', 0.01, 1, 0.01, this.app.brush.opacity, (v) => this.app.brush.set('opacity', v));
+        crearSliderPuro('Smear', 0.05, 1, 0.01, this.app.brush.smearStrength, (v) => this.app.brush.set('smearStrength', v));
     }
 
     buildLeftVerticalToolbar() {
@@ -9217,7 +9337,9 @@ class ApplicationUI {
             { id: 'cad',        label: 'CAD', title: 'Vector / CAD',             icon: '<path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 14l-5-5 1.41-1.41L12 14.17l7.59-7.59L21 8l-9 9z"/>' },
             { id: 'eraser',     label: 'ERA', title: 'Eraser (E)',                icon: '<path d="M15.14 3c-.51 0-1.02.2-1.41.59L2.59 14.73c-.78.78-.78 2.05 0 2.83L5.04 20h8.96l7.41-7.41c.78-.78.78-2.05 0-2.83L16.55 3.59c-.39-.39-.9-.59-1.41-.59zM14 6.83l3.17 3.17L12 15.17 8.83 12 14 6.83z"/>' },
             { id: 'eyedropper', label: 'EYE', title: 'Eyedropper',               icon: '<path d="M20.71 5.63l-2.34-2.34a1 1 0 0 0-1.41 0l-3.12 3.12-1.93-1.91-1.41 1.42 1.42 1.42L3 16.25V21h4.75l8.92-8.92 1.42 1.42 1.41-1.41-1.92-1.92 3.13-3.13a1 1 0 0 0 0-1.41zM6.92 19L5 17.08l8.06-8.06 1.92 1.92L6.92 19z"/>' },
-         { id: 'clone',      label: 'CLN', title: 'Clone Stamp (C)',          icon: '<path d="M6.5 11.5c-1.38 0-2.5 1.12-2.5 2.5 0 1.05-.8 1.5-1.5 1.5.7.85 2 1.3 3.5 1.3 1.7 0 3-1.25 3-2.8 0-1.38-1.12-2.5-2.5-2.5zM15.7 3.9a.78.78 0 0 0-1.1 0l-6.4 6.4 2.2 2.2 6.4-6.4a.78.78 0 0 0 0-1.1l-1.1-1.1zM10.5 15.5c-1.38 0-2.5 1.12-2.5 2.5 0 1.05-.8 1.5-1.5 1.5.7.85 2 1.3 3.5 1.3 1.7 0 3-1.25 3-2.8 0-1.38-1.12-2.5-2.5-2.5zM19.7 7.9a.78.78 0 0 0-1.1 0l-6.4 6.4 2.2 2.2 6.4-6.4a.78.78 0 0 0 0-1.1l-1.1-1.1z"/>' },
+            { id: 'clone',      label: 'CLN', title: 'Clone Stamp (C)',          icon: '<path d="M6.5 11.5c-1.38 0-2.5 1.12-2.5 2.5 0 1.05-.8 1.5-1.5 1.5.7.85 2 1.3 3.5 1.3 1.7 0 3-1.25 3-2.8 0-1.38-1.12-2.5-2.5-2.5zM15.7 3.9a.78.78 0 0 0-1.1 0l-6.4 6.4 2.2 2.2 6.4-6.4a.78.78 0 0 0 0-1.1l-1.1-1.1zM10.5 15.5c-1.38 0-2.5 1.12-2.5 2.5 0 1.05-.8 1.5-1.5 1.5.7.85 2 1.3 3.5 1.3 1.7 0 3-1.25 3-2.8 0-1.38-1.12-2.5-2.5-2.5zM19.7 7.9a.78.78 0 0 0-1.1 0l-6.4 6.4 2.2 2.2 6.4-6.4a.78.78 0 0 0 0-1.1l-1.1-1.1z"/>' },
+           { id: 'smear',      label: 'SMR', title: 'Smear (S)',                icon: '<path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8zm0 18c-3.35 0-6-2.57-6-6.2 0-2.34 1.95-5.44 6-9.14 4.05 3.7 6 6.79 6 9.14 0 3.63-2.65 6.2-6 6.2z"/>' },
+           
             { id: 'move',       label: 'MOV', title: 'Move Layer (M)',           icon: '<path d="M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z"/>' },
             { id: 'rectSelect', label: 'SEL', title: 'Rectangular Selection',    icon: '<path d="M4 4h4v2H6v2H4V4zm16 0v4h-2V6h-2V4h4zM4 20v-4h2v2h2v2H4zm16 0h-4v-2h2v-2h2v4z"/>' },
             { id: 'lasso',      label: 'LAS', title: 'Freehand Lasso',           icon: '<path d="M12.3 2a9.7 9.7 0 0 0-9.7 9.7c0 3.7 2 7 5.2 8.6L6 22l3.4-1.3c.9.2 1.9.3 2.9.3 5.4 0 9.7-4.3 9.7-9.7S17.7 2 12.3 2zm0 17.4c-.9 0-1.8-.1-2.6-.4l-.6-.2-1.9.7.7-1.9-.3-.5c-2.7-1.4-4.3-4.1-4.3-7.1 0-4.3 3.6-7.7 7.7-7.7s7.7 3.5 7.7 7.7-3.4 7.7-7.7 7.7z"/>' },
@@ -10296,6 +10418,7 @@ this.app.ui.stage.addEventListener('pointerleave', () => {
         if (e.key === 'b' || e.key === 'B') this.app.setActiveTool('brush');
         if (e.key === 'e' || e.key === 'E') this.app.setActiveTool('eraser');
         if (e.key === 'c' && !e.ctrlKey) this.app.setActiveTool('clone');
+        if ((e.key === 's' || e.key === 'S') && !e.ctrlKey) this.app.setActiveTool('smear');
         if (e.key === 'm' || e.key === 'M') this.app.setActiveTool('move');
     }
 }
@@ -10521,7 +10644,8 @@ limpiarImagenBrocha() {
                     startY: this.tools.startY
                 };
             },
-            isVisible: () => ['brush', 'eraser', 'clone', 'stamp'].includes(this.tools.currentTool),
+   
+            isVisible: () => ['brush', 'eraser', 'clone', 'stamp', 'smear'].includes(this.tools.currentTool),
             opacityMultiplier: 0.07,
             borderOpacity: 0.9,
             borderWidth: 1,
