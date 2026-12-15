@@ -8458,7 +8458,6 @@ class ToolMathCanvas{
     }
  
 }
-
 class ToolManager {
     constructor({ previewCanvas, layerStackEngine, brushSettingsEngine, selectionManager, cadEngine, onColorSampled = () => {}, onStrokeStart = () => {}, onStrokeFinished = () => {} } = {}) {
         this.preview = previewCanvas;
@@ -8470,7 +8469,7 @@ class ToolManager {
         this.onColorSampled = onColorSampled;
         this.onStrokeStart = onStrokeStart;
         this.onStrokeFinished = onStrokeFinished;
-        this.toolMathCanvas=new ToolMathCanvas();
+        this.toolMathCanvas = new ToolMathCanvas();
 
         this.currentTool = 'brush';
         this.isDrawing = false;
@@ -8487,70 +8486,71 @@ class ToolManager {
         this.moveSnapshotCanvas = null;
         this.smearBuffer = null;
         this._smearTipCanvas = null;
+        this._smearAccumData = null;
+        this._smearAccumW = 0;
+        this._smearAccumH = 0;
     }
-    miCombinacionPersonalizada(layerData, stampData, w, h,outImagendata) {
- 
-    const salida = new ImageData(w, h);
-    const dLayer = layerData.data;  
-    var dStamp = stampData.data;  
-    var data=outImagendata.data;
-    const dOut = salida.data;      
-  let rgbaLayer ={r:0,g:0,b:0,a:1  };
-   let rgbadStamp ={r:0,g:0,b:0,a:1  };
-  let rgbaOut ={r:0,g:0,b:0,a:1  };
-    for (let i = 0; i < dLayer.length; i += 4) {
- 
-        const lR = dLayer[i];
-        const lG = dLayer[i + 1];
-        const lB = dLayer[i + 2];
-        const lA = dLayer[i + 3];
-        rgbaLayer.r = dLayer[i] / 255;
-        rgbaLayer.g = dLayer[i + 1] / 255;
-        rgbaLayer.b = dLayer[i + 2] / 255;
-        rgbaLayer.a=dLayer[i + 3] / 255;
-        let maxRgbaLayer=this.toolMathCanvas.maxRgba(rgbaLayer )+0.2;
-       maxRgbaLayer= this.toolMathCanvas.limite(maxRgbaLayer,0.2,1.1);
- 
-        const sR = dStamp[i];
-        const sG = dStamp[i + 1];
-        const sB = dStamp[i + 2];
-        const sA = dStamp[i + 3];
-        rgbadStamp.r = dStamp[i] / 255;
-        rgbadStamp.g = dStamp[i + 1] / 255;
-        rgbadStamp.b = dStamp[i + 2] / 255;
-        rgbadStamp.a=dStamp[i + 3] / 255;
 
-      rgbaOut= this.toolMathCanvas.operacionMatematica(rgbadStamp, maxRgbaLayer, '*');
-     
- 
-  
-        const factorAlfaBrocha = sA / 255;
-          if (sA === 0) {
-            data[i]     = dLayer[i];
-            data[i + 1] = dLayer[i + 1];
-            data[i + 2] = dLayer[i + 2];
-            data[i + 3] = dLayer[i + 3];
-            continue;
+    miCombinacionPersonalizada(layerData, stampData, w, h, outImagendata) {
+        const salida = new ImageData(w, h);
+        const dLayer = layerData.data;
+        var dStamp = stampData.data;
+        var data = outImagendata.data;
+        const dOut = salida.data;
+        let rgbaLayer = { r: 0, g: 0, b: 0, a: 1 };
+        let rgbadStamp = { r: 0, g: 0, b: 0, a: 1 };
+        let rgbaOut = { r: 0, g: 0, b: 0, a: 1 };
+        for (let i = 0; i < dLayer.length; i += 4) {
+            const lR = dLayer[i];
+            const lG = dLayer[i + 1];
+            const lB = dLayer[i + 2];
+            const lA = dLayer[i + 3];
+            rgbaLayer.r = dLayer[i] / 255;
+            rgbaLayer.g = dLayer[i + 1] / 255;
+            rgbaLayer.b = dLayer[i + 2] / 255;
+            rgbaLayer.a = dLayer[i + 3] / 255;
+            let maxRgbaLayer = this.toolMathCanvas.maxRgba(rgbaLayer) + 0.2;
+            maxRgbaLayer = this.toolMathCanvas.limite(maxRgbaLayer, 0.2, 1.1);
+
+            const sR = dStamp[i];
+            const sG = dStamp[i + 1];
+            const sB = dStamp[i + 2];
+            const sA = dStamp[i + 3];
+            rgbadStamp.r = dStamp[i] / 255;
+            rgbadStamp.g = dStamp[i + 1] / 255;
+            rgbadStamp.b = dStamp[i + 2] / 255;
+            rgbadStamp.a = dStamp[i + 3] / 255;
+
+            rgbaOut = this.toolMathCanvas.operacionMatematica(rgbadStamp, maxRgbaLayer, '*');
+
+            const factorAlfaBrocha = sA / 255;
+            if (sA === 0) {
+                data[i] = dLayer[i];
+                data[i + 1] = dLayer[i + 1];
+                data[i + 2] = dLayer[i + 2];
+                data[i + 3] = dLayer[i + 3];
+                continue;
+            }
+
+            data[i] = rgbaOut.r * 255;
+            data[i + 1] = rgbaOut.g * 255;
+            data[i + 2] = rgbaOut.b * 255;
+            data[i + 3] = (rgbadStamp.a + rgbaLayer.a * (1 - rgbadStamp.a)) * 255;
         }
 
-   
-        data[i]     =rgbaOut.r*255;  
-        data[i + 1] =rgbaOut.g*255; 
-        data[i + 2] =rgbaOut.b*255; 
-       data[i + 3] =  ( rgbadStamp.a + rgbaLayer.a * (1 - rgbadStamp.a))*255;                                 
-    }  
-
-    return outImagendata;
-}
-   setTool(tool) {
-    if (this.currentTool === 'poly' && tool !== 'poly') {
-        this.polyPoints = [];
+        return outImagendata;
     }
-    this.currentTool = tool;
-    if (this.cad) this.cad.active = (tool === 'cad');
-    const hud = document.getElementById('hud');
-    if (hud) hud.textContent = `Herramienta Activa: ${tool.toUpperCase()}`;
-}
+
+    setTool(tool) {
+        if (this.currentTool === 'poly' && tool !== 'poly') {
+            this.polyPoints = [];
+        }
+        this.currentTool = tool;
+        if (this.cad) this.cad.active = (tool === 'cad');
+        const hud = document.getElementById('hud');
+        if (hud) hud.textContent = `Herramienta Activa: ${tool.toUpperCase()}`;
+    }
+
     cancelSelection() {
         this.lassoPoints = [];
         this.polyPoints = [];
@@ -8558,7 +8558,8 @@ class ToolManager {
         if (this.preview && this.pctx) this.pctx.clearRect(0, 0, this.preview.width, this.preview.height);
         if (this.selection) this.selection.clear();
     }
-   pointerDown(x, y, e) {
+
+    pointerDown(x, y, e) {
         if (this.currentTool === 'cad' && this.cad) {
             this.cad.handlePointerDown(x, y, e);
             return;
@@ -8644,17 +8645,35 @@ class ToolManager {
             const dims = this.brush.getStampDimensions();
             const w = Math.max(1, Math.round(dims.w));
             const h = Math.max(1, Math.round(dims.h));
-            if (!this.smearBuffer) {
-                this.smearBuffer = document.createElement('canvas');
-            }
-            this.smearBuffer.width = w;
-            this.smearBuffer.height = h;
-            const sctx = this.smearBuffer.getContext('2d', { willReadFrequently: true });
-            sctx.clearRect(0, 0, w, h);
+            this._smearAccumW = w;
+            this._smearAccumH = h;
+            this._smearAccumData = new Float32Array(w * h * 4);
+
             const sx = Math.round(x - w / 2);
             const sy = Math.round(y - h / 2);
-            const imgData = layer.ctx.getImageData(sx, sy, w, h);
-            sctx.putImageData(imgData, 0, 0);
+            const clipX0 = Math.max(0, sx);
+            const clipY0 = Math.max(0, sy);
+            const clipX1 = Math.min(layer.width, sx + w);
+            const clipY1 = Math.min(layer.height, sy + h);
+            const regionW = clipX1 - clipX0;
+            const regionH = clipY1 - clipY0;
+
+            if (regionW > 0 && regionH > 0) {
+                const imgData = layer.ctx.getImageData(clipX0, clipY0, regionW, regionH).data;
+                const offX = clipX0 - sx;
+                const offY = clipY0 - sy;
+                for (let ry = 0; ry < regionH; ry++) {
+                    for (let rx = 0; rx < regionW; rx++) {
+                        const srcIdx = (ry * regionW + rx) * 4;
+                        const dstIdx = ((offY + ry) * w + (offX + rx)) * 4;
+                        const a = imgData[srcIdx + 3] / 255;
+                        this._smearAccumData[dstIdx] = (imgData[srcIdx] / 255) * a;
+                        this._smearAccumData[dstIdx + 1] = (imgData[srcIdx + 1] / 255) * a;
+                        this._smearAccumData[dstIdx + 2] = (imgData[srcIdx + 2] / 255) * a;
+                        this._smearAccumData[dstIdx + 3] = a;
+                    }
+                }
+            }
             return;
         }
 
@@ -8668,7 +8687,7 @@ class ToolManager {
         }
     }
 
- fijarOrigenClonacion(x, y) {
+    fijarOrigenClonacion(x, y) {
         const active = this.layers.getActiveLayer();
         if (!active) return;
 
@@ -8693,8 +8712,8 @@ class ToolManager {
         const hud = document.getElementById('hud');
         if (hud) hud.textContent = `✓ Textura clonada (${w}x${h} px) desde (${Math.round(x)}, ${Math.round(y)})`;
     }
-   
-     pointerMove(x, y) {
+
+    pointerMove(x, y) {
         if (this.currentTool === 'cad') {
             if (this.cad) this.cad.handlePointerMove(x, y);
             return;
@@ -8750,6 +8769,7 @@ class ToolManager {
         this.distAccum = 0;
         this.moveSnapshotCanvas = null;
         this.smearBuffer = null;
+        this._smearAccumData = null;
 
         const layer = this.layers.getActiveLayer();
         if (this.currentTool === 'rectSelect') {
@@ -8766,7 +8786,6 @@ class ToolManager {
         if (layer) this.onStrokeFinished(layer);
     }
 
-
     finishPolySelection() {
         if (this.polyPoints.length >= 3) {
             const puntos = this.polyPoints.map(p => ({ x: p.x, y: p.y }));
@@ -8777,9 +8796,10 @@ class ToolManager {
             this.selection.clear();
         }
     }
-   drawContinuousStroke(ctx, x1, y1, x2, y2) {
+
+    drawContinuousStroke(ctx, x1, y1, x2, y2) {
         const dist = Math.hypot(x2 - x1, y2 - y1);
-        const stepFactor = (this.currentTool === 'smear') ? Math.min(10, Math.max(1, this.brush.spacing)) : Math.max(1, this.brush.spacing);
+        const stepFactor = (this.currentTool === 'smear') ? Math.min(5, Math.max(1, this.brush.spacing)) : Math.max(1, this.brush.spacing);
         const step = Math.max(1, this.brush.size * (stepFactor / 100));
 
         const stampFn = (px, py) => {
@@ -8809,23 +8829,45 @@ class ToolManager {
         }
     }
 
- drawSmearStamp(ctx, x, y) {
-        if (!this.smearBuffer) return;
+    drawSmearStamp(ctx, x, y) {
+        if (!this._smearAccumData) return;
 
         const dims = this.brush.getStampDimensions();
         const w = Math.max(1, Math.round(dims.w));
         const h = Math.max(1, Math.round(dims.h));
 
-        if (this.smearBuffer.width !== w || this.smearBuffer.height !== h) {
-            const resized = document.createElement('canvas');
-            resized.width = w;
-            resized.height = h;
-            resized.getContext('2d').drawImage(this.smearBuffer, 0, 0, w, h);
-            this.smearBuffer = resized;
+        if (this._smearAccumW !== w || this._smearAccumH !== h) {
+            const nextAccum = new Float32Array(w * h * 4);
+            const copyW = Math.min(w, this._smearAccumW);
+            const copyH = Math.min(h, this._smearAccumH);
+            for (let ry = 0; ry < copyH; ry++) {
+                for (let rx = 0; rx < copyW; rx++) {
+                    const sIdx = (ry * this._smearAccumW + rx) * 4;
+                    const dIdx = (ry * w + rx) * 4;
+                    nextAccum[dIdx] = this._smearAccumData[sIdx];
+                    nextAccum[dIdx + 1] = this._smearAccumData[sIdx + 1];
+                    nextAccum[dIdx + 2] = this._smearAccumData[sIdx + 2];
+                    nextAccum[dIdx + 3] = this._smearAccumData[sIdx + 3];
+                }
+            }
+            this._smearAccumData = nextAccum;
+            this._smearAccumW = w;
+            this._smearAccumH = h;
         }
 
         const sx = Math.round(x - w / 2);
         const sy = Math.round(y - h / 2);
+
+        const layerW = ctx.canvas.width;
+        const layerH = ctx.canvas.height;
+        const clipX0 = Math.max(0, sx);
+        const clipY0 = Math.max(0, sy);
+        const clipX1 = Math.min(layerW, sx + w);
+        const clipY1 = Math.min(layerH, sy + h);
+        const regionW = clipX1 - clipX0;
+        const regionH = clipY1 - clipY0;
+
+        if (regionW <= 0 || regionH <= 0) return;
 
         const tipCanvas = this.brush.getTipCanvas();
         const rot = this.brush.randomRotation
@@ -8846,245 +8888,237 @@ class ToolManager {
         mctx.restore();
 
         const maskData = mctx.getImageData(0, 0, w, h).data;
-        const layerImg = ctx.getImageData(sx, sy, w, h);
+        const layerImg = ctx.getImageData(clipX0, clipY0, regionW, regionH);
         const layerData = layerImg.data;
-        const sctx = this.smearBuffer.getContext('2d', { willReadFrequently: true });
-        const carryImg = sctx.getImageData(0, 0, w, h);
-        const carryData = carryImg.data;
+        const accum = this._smearAccumData;
 
         let selData = null;
         if (this.selection && this.selection.hasSelection) {
-            selData = this.selection.maskCtx.getImageData(sx, sy, w, h).data;
+            selData = this.selection.maskCtx.getImageData(clipX0, clipY0, regionW, regionH).data;
         }
 
-        const strength = Math.max(0.05, Math.min(1.0, Number(this.brush.smearStrength) || 0.55));
-        const pickup = Math.max(0.05, 1.0 - strength * 0.85);
+        const rate = Math.max(0.01, Math.min(1.0, Number(this.brush.smearStrength) || 0.55));
+        const take = 1.0 - rate;
+        const flow = Math.max(0.05, Math.min(1.0, (this.brush.force ?? 100) / 100));
+        const offX = clipX0 - sx;
+        const offY = clipY0 - sy;
 
-        for (let i = 0; i < layerData.length; i += 4) {
-            if (selData && selData[i + 3] === 0) continue;
+        for (let ry = 0; ry < regionH; ry++) {
+            for (let rx = 0; rx < regionW; rx++) {
+                const lIdx = (ry * regionW + rx) * 4;
+                if (selData && selData[lIdx + 3] === 0) continue;
 
-            const maskAlpha = maskData[i + 3] / 255;
-            if (maskAlpha <= 0) continue;
+                const bIdx = ((offY + ry) * w + (offX + rx)) * 4;
+                const maskAlpha = (maskData[bIdx + 3] / 255) * flow;
+                if (maskAlpha <= 0) continue;
 
-            const mix = maskAlpha * strength;
-            const lA = layerData[i + 3] / 255;
-            const cA = carryData[i + 3] / 255;
+                const lA = layerData[lIdx + 3] / 255;
+                const lPR = (layerData[lIdx] / 255) * lA;
+                const lPG = (layerData[lIdx + 1] / 255) * lA;
+                const lPB = (layerData[lIdx + 2] / 255) * lA;
 
-            const lR = layerData[i];
-            const lG = layerData[i + 1];
-            const lB = layerData[i + 2];
+                const aPR = accum[bIdx];
+                const aPG = accum[bIdx + 1];
+                const aPB = accum[bIdx + 2];
+                const aA = accum[bIdx + 3];
 
-            const cR = carryData[i];
-            const cG = carryData[i + 1];
-            const cB = carryData[i + 2];
+                const nPR = aPR * rate + lPR * take;
+                const nPG = aPG * rate + lPG * take;
+                const nPB = aPB * rate + lPB * take;
+                const nA = aA * rate + lA * take;
 
-            const outA = lA * (1 - mix) + cA * mix;
-            if (outA > 0.001) {
-                layerData[i]     = Math.round((lR * lA * (1 - mix) + cR * cA * mix) / outA);
-                layerData[i + 1] = Math.round((lG * lA * (1 - mix) + cG * cA * mix) / outA);
-                layerData[i + 2] = Math.round((lB * lA * (1 - mix) + cB * cA * mix) / outA);
-                layerData[i + 3] = Math.round(outA * 255);
-            } else {
-                layerData[i + 3] = 0;
-            }
+                accum[bIdx] = nPR;
+                accum[bIdx + 1] = nPG;
+                accum[bIdx + 2] = nPB;
+                accum[bIdx + 3] = nA;
 
-            const pMix = maskAlpha * pickup;
-            const newCA = cA * (1 - pMix) + lA * pMix;
-            if (newCA > 0.001) {
-                carryData[i]     = Math.round((cR * cA * (1 - pMix) + lR * lA * pMix) / newCA);
-                carryData[i + 1] = Math.round((cG * cA * (1 - pMix) + lG * lA * pMix) / newCA);
-                carryData[i + 2] = Math.round((cB * cA * (1 - pMix) + lB * lA * pMix) / newCA);
-                carryData[i + 3] = Math.round(newCA * 255);
-            } else {
-                carryData[i + 3] = 0;
+                const effA = nA * maskAlpha;
+                const outA = effA + lA * (1 - effA);
+                if (outA > 0.0005) {
+                    const outPR = nPR * maskAlpha + lPR * (1 - effA);
+                    const outPG = nPG * maskAlpha + lPG * (1 - effA);
+                    const outPB = nPB * maskAlpha + lPB * (1 - effA);
+                    layerData[lIdx] = Math.min(255, Math.max(0, Math.round((outPR / outA) * 255)));
+                    layerData[lIdx + 1] = Math.min(255, Math.max(0, Math.round((outPG / outA) * 255)));
+                    layerData[lIdx + 2] = Math.min(255, Math.max(0, Math.round((outPB / outA) * 255)));
+                    layerData[lIdx + 3] = Math.min(255, Math.max(0, Math.round(outA * 255)));
+                }
             }
         }
 
-        ctx.putImageData(layerImg, sx, sy);
-        sctx.putImageData(carryImg, 0, 0);
+        ctx.putImageData(layerImg, clipX0, clipY0);
     }
-
-
 
     drawInterpolatedStampDirectmal(ctx, x, y) {
-    const dims = this.brush.getStampDimensions();
+        const dims = this.brush.getStampDimensions();
 
-    if (this.currentTool === 'clone') {
-        if (!this.cloneSource || !this.cloneBuffer) return;
+        if (this.currentTool === 'clone') {
+            if (!this.cloneSource || !this.cloneBuffer) return;
 
-        const w = Math.max(1, Math.round(dims.w));
-        const h = Math.max(1, Math.round(dims.h));
-        const sx = this.cloneSource.x + (x - this.startX) - w / 2;
-        const sy = this.cloneSource.y + (y - this.startY) - h / 2;
+            const w = Math.max(1, Math.round(dims.w));
+            const h = Math.max(1, Math.round(dims.h));
+            const sx = this.cloneSource.x + (x - this.startX) - w / 2;
+            const sy = this.cloneSource.y + (y - this.startY) - h / 2;
 
-        if (!this._cloneStampCanvas) {
-            this._cloneStampCanvas = document.createElement('canvas');
+            if (!this._cloneStampCanvas) {
+                this._cloneStampCanvas = document.createElement('canvas');
+            }
+            this._cloneStampCanvas.width = w;
+            this._cloneStampCanvas.height = h;
+            const sctx = this._cloneStampCanvas.getContext('2d');
+            sctx.clearRect(0, 0, w, h);
+
+            const srcX = Math.max(0, sx);
+            const srcY = Math.max(0, sy);
+            const srcR = Math.min(this.cloneBuffer.width, sx + w);
+            const srcB = Math.min(this.cloneBuffer.height, sy + h);
+            const copyW = srcR - srcX;
+            const copyH = srcB - srcY;
+            if (copyW <= 0 || copyH <= 0) return;
+
+            sctx.globalCompositeOperation = 'source-over';
+            sctx.drawImage(
+                this.cloneBuffer,
+                srcX, srcY, copyW, copyH,
+                srcX - sx, srcY - sy, copyW, copyH
+            );
+
+            sctx.save();
+            sctx.globalCompositeOperation = 'destination-in';
+            sctx.drawImage(tipCanvas, 0, 0, w, h);
+            sctx.restore();
+
+            ctx.save();
+            ctx.translate(x, y);
+            if (rot !== 0) ctx.rotate(rot);
+            ctx.drawImage(this._cloneStampCanvas, -w / 2, -h / 2, w, h);
+            ctx.restore();
+            return;
         }
-        this._cloneStampCanvas.width = w;
-        this._cloneStampCanvas.height = h;
-        const sctx = this._cloneStampCanvas.getContext('2d');
-        sctx.clearRect(0, 0, w, h);
 
-        const srcX = Math.max(0, sx);
-        const srcY = Math.max(0, sy);
-        const srcR = Math.min(this.cloneBuffer.width, sx + w);
-        const srcB = Math.min(this.cloneBuffer.height, sy + h);
-        const copyW = srcR - srcX;
-        const copyH = srcB - srcY;
-        if (copyW <= 0 || copyH <= 0) return;
+        const tipCanvas = this.brush.getTipCanvas();
+        const rot = this.brush.randomRotation
+            ? Math.random() * Math.PI * 2
+            : (this.brush.angle * Math.PI) / 180;
 
-        sctx.globalCompositeOperation = 'source-over';
-        sctx.drawImage(
-            this.cloneBuffer,
-            srcX, srcY, copyW, copyH,
-            srcX - sx, srcY - sy, copyW, copyH
-        );
+        const stampW = Math.round(dims.w);
+        const stampH = Math.round(dims.h);
 
-        sctx.save();
-        sctx.globalCompositeOperation = 'destination-in';
-        sctx.drawImage(tipCanvas, 0, 0, w, h);
-        sctx.restore();
+        const stampCanvas = document.createElement('canvas');
+        stampCanvas.width = stampW;
+        stampCanvas.height = stampH;
+        const sctx = stampCanvas.getContext('2d');
 
-        ctx.save();
-        ctx.translate(x, y);
-        if (rot !== 0) ctx.rotate(rot);
-        ctx.drawImage(this._cloneStampCanvas, -w / 2, -h / 2, w, h);
-        ctx.restore();
-        return;
-    }
+        sctx.translate(stampW / 2, stampH / 2);
+        if (rot !== 0) sctx.rotate(rot);
+        sctx.drawImage(tipCanvas, -stampW / 2, -stampH / 2, stampW, stampH);
 
-    const tipCanvas = this.brush.getTipCanvas();
-    const rot = this.brush.randomRotation 
-        ? Math.random() * Math.PI * 2 
-        : (this.brush.angle * Math.PI) / 180;
+        const stampImgData = sctx.getImageData(0, 0, stampW, stampH);
+        const stampData = stampImgData.data;
 
-    const stampW = Math.round(dims.w);
-    const stampH = Math.round(dims.h);
+        const dstX = Math.round(x - stampW / 2);
+        const dstY = Math.round(y - stampH / 2);
+        const layerW = ctx.canvas.width;
+        const layerH = ctx.canvas.height;
 
-    const stampCanvas = document.createElement('canvas');
-    stampCanvas.width = stampW;
-    stampCanvas.height = stampH;
-    const sctx = stampCanvas.getContext('2d');
+        const clipX0 = Math.max(0, dstX);
+        const clipY0 = Math.max(0, dstY);
+        const clipX1 = Math.min(layerW, dstX + stampW);
+        const clipY1 = Math.min(layerH, dstY + stampH);
 
-    sctx.translate(stampW / 2, stampH / 2);
-    if (rot !== 0) sctx.rotate(rot);
-    sctx.drawImage(tipCanvas, -stampW / 2, -stampH / 2, stampW, stampH);
+        const regionW = clipX1 - clipX0;
+        const regionH = clipY1 - clipY0;
 
-    const stampImgData = sctx.getImageData(0, 0, stampW, stampH);
-    const stampData = stampImgData.data;
+        if (regionW <= 0 || regionH <= 0) return;
 
-    const dstX = Math.round(x - stampW / 2);
-    const dstY = Math.round(y - stampH / 2);
-    const layerW = ctx.canvas.width;
-    const layerH = ctx.canvas.height;
+        const layerImgData = ctx.getImageData(clipX0, clipY0, regionW, regionH);
+        const layerData = layerImgData.data;
 
-    const clipX0 = Math.max(0, dstX);
-    const clipY0 = Math.max(0, dstY);
-    const clipX1 = Math.min(layerW, dstX + stampW);
-    const clipY1 = Math.min(layerH, dstY + stampH);
+        const multFactor = (this.brush.multiplyFactor !== undefined) ? this.brush.multiplyFactor : 1.0;
+        const globalAlpha = this.brush.opacity * (this.brush.force / 100);
 
-    const regionW = clipX1 - clipX0;
-    const regionH = clipY1 - clipY0;
+        for (let ry = 0; ry < regionH; ry++) {
+            for (let rx = 0; rx < regionW; rx++) {
+                const lIdx = (ry * regionW + rx) * 4;
+                const sx = (clipX0 - dstX) + rx;
+                const sy = (clipY0 - dstY) + ry;
+                const sIdx = (sy * stampW + sx) * 4;
 
-    if (regionW <= 0 || regionH <= 0) return;
+                const sAlpha = (stampData[sIdx + 3] / 255) * globalAlpha;
+                if (sAlpha <= 0) continue;
 
-    const layerImgData = ctx.getImageData(clipX0, clipY0, regionW, regionH);
-    const layerData = layerImgData.data;
+                const lR = layerData[lIdx];
+                const lG = layerData[lIdx + 1];
+                const lB = layerData[lIdx + 2];
+                const lA = layerData[lIdx + 3] / 255;
 
-    const multFactor = (this.brush.multiplyFactor !== undefined) ? this.brush.multiplyFactor : 1.0;
-    const globalAlpha = this.brush.opacity * (this.brush.force / 100);
+                const bR = stampData[sIdx];
+                const bG = stampData[sIdx + 1];
+                const bB = stampData[sIdx + 2];
 
-    for (let ry = 0; ry < regionH; ry++) {
-        for (let rx = 0; rx < regionW; rx++) {
-            const lIdx = (ry * regionW + rx) * 4;
-            const sx = (clipX0 - dstX) + rx;
-            const sy = (clipY0 - dstY) + ry;
-            const sIdx = (sy * stampW + sx) * 4;
+                const pureMultR = (lR * bR) / 255;
+                const pureMultG = (lG * bG) / 255;
+                const pureMultB = (lB * bB) / 255;
 
-            const sAlpha = (stampData[sIdx + 3] / 255) * globalAlpha;
-            if (sAlpha <= 0) continue;
-
-            const lR = layerData[lIdx];
-            const lG = layerData[lIdx + 1];
-            const lB = layerData[lIdx + 2];
-            const lA = layerData[lIdx + 3] / 255;
-
-            const bR = stampData[sIdx];
-            const bG = stampData[sIdx + 1];
-            const bB = stampData[sIdx + 2];
-
-            const pureMultR = (lR * bR) / 255;
-            const pureMultG = (lG * bG) / 255;
-            const pureMultB = (lB * bB) / 255;
-
-
-            if (lA <= 0.01) {
-                layerData[lIdx] = bR;
-                layerData[lIdx + 1] = bG;
-                layerData[lIdx + 2] = bB;
-                layerData[lIdx + 3] = Math.round(sAlpha * 255);
-            } else {
-                layerData[lIdx] = Math.round(lR * (1.0 - sAlpha) + targetR * sAlpha);
-                layerData[lIdx + 1] = Math.round(lG * (1.0 - sAlpha) + targetG * sAlpha);
-                layerData[lIdx + 2] = Math.round(lB * (1.0 - sAlpha) + targetB * sAlpha);
-                layerData[lIdx + 3] = Math.round(Math.min(1.0, lA + sAlpha * (1.0 - lA)) * 255);
+                if (lA <= 0.01) {
+                    layerData[lIdx] = bR;
+                    layerData[lIdx + 1] = bG;
+                    layerData[lIdx + 2] = bB;
+                    layerData[lIdx + 3] = Math.round(sAlpha * 255);
+                } else {
+                    layerData[lIdx] = Math.round(lR * (1.0 - sAlpha) + targetR * sAlpha);
+                    layerData[lIdx + 1] = Math.round(lG * (1.0 - sAlpha) + targetG * sAlpha);
+                    layerData[lIdx + 2] = Math.round(lB * (1.0 - sAlpha) + targetB * sAlpha);
+                    layerData[lIdx + 3] = Math.round(Math.min(1.0, lA + sAlpha * (1.0 - lA)) * 255);
+                }
             }
         }
+
+        ctx.putImageData(layerImgData, clipX0, clipY0);
     }
 
-    ctx.putImageData(layerImgData, clipX0, clipY0);
-}
-drawInterpolatedStampDirectCombiando(ctx, x, y) {
-    const dims = this.brush.getStampDimensions();
-    
-    
-    const w = Math.round(dims.w);
-    const h = Math.round(dims.h);
-    const radio = w / 2;
+    drawInterpolatedStampDirectCombiando(ctx, x, y) {
+        const dims = this.brush.getStampDimensions();
 
- 
-    const x0 = Math.round(x - radio);
-    const y0 = Math.round(y - radio);
+        const w = Math.round(dims.w);
+        const h = Math.round(dims.h);
+        const radio = w / 2;
 
- 
-    const tipCanvas = this.brush.getTipCanvas();  
-    
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = w;
-    tempCanvas.height = h;
-    const tctx = tempCanvas.getContext('2d');
+        const x0 = Math.round(x - radio);
+        const y0 = Math.round(y - radio);
 
-    const rot = this.brush.randomRotation 
-        ? Math.random() * Math.PI * 2 
-        : (this.brush.angle * Math.PI) / 180;
+        const tipCanvas = this.brush.getTipCanvas();
 
-    
-    tctx.save();
-    tctx.translate(w / 2, h / 2);
-    if (rot !== 0) tctx.rotate(rot);
-    tctx.drawImage(tipCanvas, -w / 2, -h / 2, w, h);
-    tctx.restore();
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = w;
+        tempCanvas.height = h;
+        const tctx = tempCanvas.getContext('2d');
 
-   
-    const stampImgData = tctx.getImageData(0, 0, w, h);
-    const stampImgData2 = tctx.getImageData(0, 0, w, h);
+        const rot = this.brush.randomRotation
+            ? Math.random() * Math.PI * 2
+            : (this.brush.angle * Math.PI) / 180;
 
- 
-    const layerImgData = ctx.getImageData(x0, y0, w, h);
+        tctx.save();
+        tctx.translate(w / 2, h / 2);
+        if (rot !== 0) tctx.rotate(rot);
+        tctx.drawImage(tipCanvas, -w / 2, -h / 2, w, h);
+        tctx.restore();
 
- 
-    var resultadoImgData = this.miCombinacionPersonalizada(layerImgData, stampImgData, w, h,stampImgData2);
+        const stampImgData = tctx.getImageData(0, 0, w, h);
+        const stampImgData2 = tctx.getImageData(0, 0, w, h);
 
- 
-    tctx.putImageData(resultadoImgData, 0, 0);
+        const layerImgData = ctx.getImageData(x0, y0, w, h);
 
-    ctx.save();
-    
-    ctx.clearRect(x0, y0, w, h);
- 
-    ctx.drawImage(tempCanvas, x0, y0);
-    ctx.restore();
-}
+        var resultadoImgData = this.miCombinacionPersonalizada(layerImgData, stampImgData, w, h, stampImgData2);
+
+        tctx.putImageData(resultadoImgData, 0, 0);
+
+        ctx.save();
+        ctx.clearRect(x0, y0, w, h);
+        ctx.drawImage(tempCanvas, x0, y0);
+        ctx.restore();
+    }
+
     drawInterpolatedStampDirect(ctx, x, y) {
         const dims = this.brush.getStampDimensions();
         const tipCanvas = this.brush.getTipCanvas();
@@ -9128,11 +9162,12 @@ drawInterpolatedStampDirectCombiando(ctx, x, y) {
         ctx.drawImage(tipCanvas, -dims.w / 2, -dims.h / 2, dims.w, dims.h);
         ctx.restore();
     }
-sampleColor(x, y) {
+
+    sampleColor(x, y) {
         const ix = Math.floor(x);
         const iy = Math.floor(y);
         let sampled = null;
-        
+
         for (let i = this.layers.layers.length - 1; i >= 0; i--) {
             const l = this.layers.layers[i];
             if (!l.visible || ix < 0 || ix >= l.width || iy < 0 || iy >= l.height) continue;
@@ -9148,8 +9183,7 @@ sampleColor(x, y) {
         if (hud) hud.textContent = `Color muestreado: ${sampled.toUpperCase()}`;
     }
 }
-
-
+ 
 class ProjectExporter {
     static exportImage(layerStack, format = 'png') {
         const activeLayer = layerStack.getActiveLayer();
